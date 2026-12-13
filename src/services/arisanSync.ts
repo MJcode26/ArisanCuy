@@ -122,6 +122,52 @@ export function computeCanonicalAdminHash(snapshot: AdminArisanSnapshot): string
   });
 }
 
+export function populateSyncHashCache(
+  snapshot: AdminArisanSnapshot,
+  allowedUsers: AllowedUserRecord[],
+  syncCache: SyncHashCache
+): void {
+  const cleanMembers = sanitizeMembersForFirestore(snapshot.members);
+  const cleanPeriods = sanitizePeriodsForFirestore(snapshot.periods);
+  syncCache.adminHash = stableStringify({
+    config: snapshot.config,
+    members: cleanMembers,
+    periods: cleanPeriods,
+    activePeriodId: String(snapshot.activePeriodId || ''),
+    invitation: snapshot.invitation,
+  });
+
+  const directoryPayload = buildPublicDirectoryPayload(
+    snapshot.config,
+    cleanMembers,
+    cleanPeriods,
+    snapshot.activePeriodId
+  );
+  syncCache.directoryHash = stableStringify(directoryPayload);
+
+  syncCache.ledgerHashes.clear();
+  for (const account of allowedUsers) {
+    if (
+      !account.aktif ||
+      account.role === 'admin' ||
+      !DOC_ID_PATTERN.test(account.uid) ||
+      !isValidUsername(account.username)
+    ) {
+      continue;
+    }
+    const matchedMember = findMemberForAllowedAccount(account, cleanMembers);
+    const personalPayload = buildPersonalLedgerForMember(
+      account.uid,
+      account.username,
+      matchedMember,
+      snapshot.config,
+      cleanMembers,
+      cleanPeriods
+    );
+    syncCache.ledgerHashes.set(account.uid, stableStringify(personalPayload));
+  }
+}
+
 export function buildPublicDirectoryPayload(
   config: ArisanConfig,
   members: Member[],

@@ -45,6 +45,30 @@ export function isQuotaExceededError(error: unknown): boolean {
   );
 }
 
+export function formatFirestoreUserError(
+  error: unknown,
+  fallback = 'Terjadi kesalahan saat menyimpan ke database.'
+): string {
+  if (isQuotaExceededError(error)) {
+    return 'Kuota tulis harian gratis Firebase Firestore hari ini sudah habis. Kuota akan otomatis direset pada tengah malam waktu Pasifik (~15.00 WIB). Data tetap tersimpan secara lokal di perangkat Anda.';
+  }
+  const raw = error instanceof Error ? error.message : String(error || '');
+  if (raw.startsWith('{')) {
+    try {
+      const parsed = JSON.parse(raw) as { error?: string };
+      if (parsed.error) {
+        if (isQuotaExceededError(parsed.error)) {
+          return 'Kuota tulis harian gratis Firebase Firestore hari ini sudah habis. Kuota akan otomatis direset pada tengah malam waktu Pasifik (~15.00 WIB).';
+        }
+        return parsed.error;
+      }
+    } catch {
+      // Ignore JSON parse errors
+    }
+  }
+  return raw || fallback;
+}
+
 export {
   MIN_USERNAME_LENGTH,
   MAX_USERNAME_LENGTH,

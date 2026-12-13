@@ -69,6 +69,7 @@ import {
   UserAccessState,
   addOrUpdateAllowedUser,
   claimFirstAdminAccount,
+  formatFirestoreUserError,
   isQuotaExceededError,
   normalizeUsername,
   normalizeWhatsappNumber,
@@ -81,6 +82,7 @@ import {
   SyncHashCache,
   computeCanonicalAdminHash,
   createEmptySyncHashCache,
+  populateSyncHashCache,
   stableStringify,
   subscribeAdminArisanState,
   subscribeMyPersonalLedger,
@@ -237,6 +239,7 @@ export function KasArisanApp() {
   const [publicDirectory, setPublicDirectory] = useState<ArisanPublicDirectoryData | null>(null);
   const [personalLedger, setPersonalLedger] = useState<MemberPersonalLedgerData | null>(null);
   const [adminStateReady, setAdminStateReady] = useState(false);
+  const [allowedUsersReady, setAllowedUsersReady] = useState(false);
   const syncCacheRef = useRef<SyncHashCache>(createEmptySyncHashCache());
   const lastLoadedCoreHashRef = useRef<string>('');
   const lastSeenAllowedHashRef = useRef<string>('');
@@ -366,6 +369,7 @@ export function KasArisanApp() {
       setAllowedUsers([]);
       setAccessRequests([]);
       setAdminStateReady(false);
+      setAllowedUsersReady(false);
       syncCacheRef.current = createEmptySyncHashCache();
       lastLoadedCoreHashRef.current = '';
       lastSeenAllowedHashRef.current = '';
@@ -374,7 +378,10 @@ export function KasArisanApp() {
     }
 
     const unsubAccess = subscribeAdminAccessCollections(
-      (items) => setAllowedUsers(items),
+      (items) => {
+        setAllowedUsers(items);
+        setAllowedUsersReady(true);
+      },
       (reqs) => setAccessRequests(reqs),
       (err) => handleFirestoreException(err)
     );
@@ -435,6 +442,7 @@ export function KasArisanApp() {
       accessState.status !== 'approved' ||
       accessState.role !== 'admin' ||
       !adminStateReady ||
+      !allowedUsersReady ||
       syncPausedByQuotaRef.current
     ) {
       return;
@@ -461,9 +469,13 @@ export function KasArisanApp() {
         .sort((a, b) => a.u.localeCompare(b.u))
     );
 
-    // On initial load when remote state already exists, record baseline allowHash without triggering a write storm
+    // On initial load when remote state already exists, record baseline hashes without triggering a write storm
     if (hasRemoteAdminDocRef.current && lastSeenAllowedHashRef.current === '') {
       lastSeenAllowedHashRef.current = allowHash;
+      populateSyncHashCache(snapshot, allowedUsers, syncCacheRef.current);
+      if (manualSyncTrigger === 0) {
+        return;
+      }
     }
 
     const coreChanged = coreHash !== lastLoadedCoreHashRef.current;
@@ -500,6 +512,7 @@ export function KasArisanApp() {
     accessState.status,
     accessState.role,
     adminStateReady,
+    allowedUsersReady,
     config,
     members,
     periods,
@@ -1355,26 +1368,57 @@ export function KasArisanApp() {
     return newId;
   };
 
+  const resolveCandidateMemberId = (
+    username: string,
+    whatsapp: string,
+    preferredId: string
+  ): string => {
+    const normUsername = normalizeUsername(username);
+    const normWa = normalizeWhatsappNumber(whatsapp);
+    const existing = members.find(
+      (m) =>
+        (m.username && normalizeUsername(m.username) === normUsername) ||
+        (normWa.length >= 9 && normalizeWhatsappNumber(m.whatsapp) === normWa)
+    );
+    return existing ? existing.id : preferredId;
+  };
+
   const handleApproveAccessRequest = async (
     req: AccessRequestRecord,
     role: AccessRole
   ) => {
     if (!user) return;
-    const memberId = upsertMemberFromAccount({
+    const preferredId = `m_${req.uid.slice(0, 12)}`;
+    const candidateMemberId = resolveCandidateMemberId(
+      req.username,
+      req.whatsapp,
+      preferredId
+    );
+    try {
+      await resolveAccessRequest(
+        user,
+        req,
+        'approved',
+        role,
+        `Disetujui sebagai ${role === 'admin' ? 'Admin' : 'Anggota'}`,
+        candidateMemberId,
+        accessState.primaryAdminUid
+      );
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        syncPausedByQuotaRef.current = true;
+        setQuotaExceededBanner(true);
+      }
+      throw new Error(
+        formatFirestoreUserError(err, 'Gagal menyetujui pendaftaran akun.')
+      );
+    }
+    upsertMemberFromAccount({
       username: req.username,
       displayName: req.memberName,
       whatsapp: req.whatsapp,
-      preferredId: `m_${req.uid.slice(0, 12)}`,
+      preferredId: candidateMemberId,
     });
-    await resolveAccessRequest(
-      user,
-      req,
-      'approved',
-      role,
-      `Disetujui sebagai ${role === 'admin' ? 'Admin' : 'Anggota'}`,
-      memberId,
-      accessState.primaryAdminUid
-    );
     showToast(
       `${req.memberName || `@${req.username}`} disetujui & otomatis tersimpan di Menu Anggota.`
     );
@@ -1382,15 +1426,25 @@ export function KasArisanApp() {
 
   const handleRejectAccessRequest = async (req: AccessRequestRecord) => {
     if (!user) return;
-    await resolveAccessRequest(
-      user,
-      req,
-      'rejected',
-      'member',
-      req.note,
-      '',
-      accessState.primaryAdminUid
-    );
+    try {
+      await resolveAccessRequest(
+        user,
+        req,
+        'rejected',
+        'member',
+        req.note,
+        '',
+        accessState.primaryAdminUid
+      );
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        syncPausedByQuotaRef.current = true;
+        setQuotaExceededBanner(true);
+      }
+      throw new Error(
+        formatFirestoreUserError(err, 'Gagal menolak pendaftaran akun.')
+      );
+    }
     showToast(`Pendaftaran @${req.username} ditolak.`);
   };
 
@@ -1410,23 +1464,40 @@ export function KasArisanApp() {
       throw new Error(formatFirebaseAuthError(err));
     }
 
-    const linkedMemberId = upsertMemberFromAccount({
-      username: created.username,
-      displayName: payload.displayName,
-      whatsapp: payload.whatsapp,
-      preferredId: `m_${created.uid.slice(0, 12)}`,
-    });
+    const preferredId = `m_${created.uid.slice(0, 12)}`;
+    const candidateMemberId = resolveCandidateMemberId(
+      created.username,
+      payload.whatsapp,
+      preferredId
+    );
 
-    await addOrUpdateAllowedUser(user, {
-      uid: created.uid,
+    try {
+      await addOrUpdateAllowedUser(user, {
+        uid: created.uid,
+        username: created.username,
+        displayName: payload.displayName,
+        whatsapp: payload.whatsapp,
+        memberId: candidateMemberId,
+        role: payload.role,
+        aktif: true,
+        note: payload.note,
+        primaryAdminUid: accessState.primaryAdminUid,
+      });
+    } catch (err) {
+      if (isQuotaExceededError(err)) {
+        syncPausedByQuotaRef.current = true;
+        setQuotaExceededBanner(true);
+      }
+      throw new Error(
+        formatFirestoreUserError(err, 'Gagal menyimpan akun pengguna ke daftar akses.')
+      );
+    }
+
+    upsertMemberFromAccount({
       username: created.username,
       displayName: payload.displayName,
       whatsapp: payload.whatsapp,
-      memberId: linkedMemberId,
-      role: payload.role,
-      aktif: true,
-      note: payload.note,
-      primaryAdminUid: accessState.primaryAdminUid,
+      preferredId: candidateMemberId,
     });
 
     showToast(
@@ -1787,23 +1858,6 @@ export function KasArisanApp() {
               </div>
             </div>
           )}
-          {/* Toast Notification */}
-          {toastMsg && (
-            <div className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-medium text-emerald-900">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" />
-                <span>{toastMsg}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setToastMsg(null)}
-                className="text-xs font-semibold text-emerald-700 hover:underline"
-              >
-                Tutup
-              </button>
-            </div>
-          )}
-
           {isMemberOnly ? (
             <MemberPortalPanel
               activeTab={memberTab}
@@ -2069,6 +2123,10 @@ export function KasArisanApp() {
                   onRequestConfirm={(dialog) => setConfirmDialog(dialog)}
                   onCloseConfirm={() => setConfirmDialog(null)}
                   onToast={showToast}
+                  onQuotaExceeded={() => {
+                    syncPausedByQuotaRef.current = true;
+                    setQuotaExceededBanner(true);
+                  }}
                 />
               )}
             </>
@@ -2394,6 +2452,40 @@ export function KasArisanApp() {
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Floating Toast Notification */}
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className={`fixed bottom-5 right-5 z-50 flex w-[calc(100vw-2.5rem)] max-w-md items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm font-medium shadow-lg ${
+            /^(gagal|error|tidak )/i.test(toastMsg.trim())
+              ? 'border-red-200 bg-red-50 text-red-900'
+              : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {/^(gagal|error|tidak )/i.test(toastMsg.trim()) ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+            )}
+            <span className="leading-snug">{toastMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setToastMsg(null)}
+            aria-label="Tutup notifikasi"
+            className={`shrink-0 rounded p-0.5 transition-colors ${
+              /^(gagal|error|tidak )/i.test(toastMsg.trim())
+                ? 'text-red-700 hover:bg-red-100'
+                : 'text-emerald-700 hover:bg-emerald-100'
+            }`}
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
       )}
 

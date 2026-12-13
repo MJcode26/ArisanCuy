@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Clock,
   Eye,
   EyeOff,
@@ -13,6 +15,7 @@ import {
   Trash2,
   UserCheck,
   UserX,
+  X,
   XCircle,
 } from 'lucide-react';
 import { ConfirmDialogState } from '../types/arisan';
@@ -26,6 +29,8 @@ import {
   MAX_WHATSAPP_LENGTH,
   MIN_USERNAME_LENGTH,
   deleteAccessRequest,
+  formatFirestoreUserError,
+  isQuotaExceededError,
   isValidUsername,
   isValidWhatsappNumber,
   normalizeUsername,
@@ -56,6 +61,14 @@ interface AdminAccessPanelProps {
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
   onCloseConfirm: () => void;
   onToast: (msg: string) => void;
+  onQuotaExceeded?: () => void;
+}
+
+interface AdminActionFeedback {
+  variant: 'approved' | 'deleted' | 'rejected' | 'error';
+  title: string;
+  message: string;
+  details?: string[];
 }
 
 export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
@@ -70,6 +83,7 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
   onRequestConfirm,
   onCloseConfirm,
   onToast,
+  onQuotaExceeded,
 }) => {
   const [newUsername, setNewUsername] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -82,6 +96,19 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionPopup, setActionPopup] = useState<AdminActionFeedback | null>(null);
+  const [inlineNotice, setInlineNotice] = useState<AdminActionFeedback | null>(null);
+
+  useEffect(() => {
+    if (!actionPopup) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActionPopup(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [actionPopup]);
 
   const pendingRequests = useMemo(
     () => accessRequests.filter((r) => r.status === 'pending'),
@@ -166,6 +193,21 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
         role: newRole,
         note: newNote,
       });
+      const roleLabel = newRole === 'admin' ? 'Admin' : 'Anggota';
+      const feedback: AdminActionFeedback = {
+        variant: 'approved',
+        title: 'Akun Berhasil Dibuat & Disetujui',
+        message: `Akun @${normUsername} (${cleanName}) sekarang sudah aktif sebagai ${roleLabel} dan otomatis tersimpan ke Menu Anggota.`,
+        details: [
+          `Username: @${normUsername}`,
+          `Nama Lengkap: ${cleanName}`,
+          ...(cleanWa ? [`WhatsApp: +${cleanWa}`] : []),
+          `Peran: ${roleLabel}`,
+        ],
+      };
+      setInlineNotice(feedback);
+      setActionPopup(feedback);
+
       setNewUsername('');
       setNewPassword('');
       setNewName('');
@@ -173,7 +215,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
       setNewNote('');
       setNewRole('member');
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Gagal membuat akun pengguna.');
+      if (isQuotaExceededError(err)) onQuotaExceeded?.();
+      const msg = formatFirestoreUserError(err, 'Gagal membuat akun pengguna.');
+      setFormError(msg);
+      onToast(msg);
     } finally {
       setIsSaving(false);
     }
@@ -183,8 +228,29 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
     setBusyId(req.uid);
     try {
       await onApproveAndRegisterMember(req, role);
+      const roleLabel = role === 'admin' ? 'Admin' : 'Anggota';
+      const feedback: AdminActionFeedback = {
+        variant: 'approved',
+        title: 'Pendaftaran Berhasil Disetujui',
+        message: `Akun @${req.username} (${req.memberName || '-'}) berhasil disetujui sebagai ${roleLabel} dan otomatis tersimpan ke Menu Anggota.`,
+        details: [
+          `Username: @${req.username}`,
+          `Nama Lengkap: ${req.memberName || '-'}`,
+          ...(req.whatsapp ? [`WhatsApp: +${req.whatsapp}`] : []),
+          `Peran: ${roleLabel}`,
+        ],
+      };
+      setInlineNotice(feedback);
+      setActionPopup(feedback);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal menyetujui pendaftaran.');
+      if (isQuotaExceededError(err)) onQuotaExceeded?.();
+      const msg = formatFirestoreUserError(err, 'Gagal menyetujui pendaftaran.');
+      onToast(msg);
+      setActionPopup({
+        variant: 'error',
+        title: 'Gagal Menyetujui Pendaftaran',
+        message: msg,
+      });
     } finally {
       setBusyId(null);
     }
@@ -194,8 +260,20 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
     setBusyId(req.uid);
     try {
       await onRejectAccessRequest(req);
+      setInlineNotice({
+        variant: 'rejected',
+        title: 'Pendaftaran Ditolak',
+        message: `Permintaan akses untuk @${req.username} telah ditandai sebagai ditolak.`,
+      });
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal menolak pendaftaran.');
+      if (isQuotaExceededError(err)) onQuotaExceeded?.();
+      const msg = formatFirestoreUserError(err, 'Gagal menolak pendaftaran.');
+      onToast(msg);
+      setActionPopup({
+        variant: 'error',
+        title: 'Gagal Menolak Pendaftaran',
+        message: msg,
+      });
     } finally {
       setBusyId(null);
     }
@@ -215,7 +293,8 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
         `@${item.username} sekarang ${!item.aktif ? 'Aktif' : 'Dinonaktifkan'}.`
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal mengubah status akses.');
+      if (isQuotaExceededError(err)) onQuotaExceeded?.();
+      onToast(formatFirestoreUserError(err, 'Gagal mengubah status akses.'));
     } finally {
       setBusyId(null);
     }
@@ -236,7 +315,8 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
         `Peran @${item.username} diubah menjadi ${nextRole === 'admin' ? 'Admin' : 'Anggota'}.`
       );
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal mengubah peran.');
+      if (isQuotaExceededError(err)) onQuotaExceeded?.();
+      onToast(formatFirestoreUserError(err, 'Gagal mengubah peran.'));
     } finally {
       setBusyId(null);
     }
@@ -260,7 +340,30 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
       onConfirm: async () => {
         try {
           await removeAllowedUser(item.uid, primaryAdminUid);
-          onToast(`Akses untuk @${item.username} telah dihapus.`);
+          const successMsg = `Akses untuk @${item.username} berhasil dihapus.`;
+          onToast(successMsg);
+          const feedback: AdminActionFeedback = {
+            variant: 'deleted',
+            title: 'Akun Berhasil Dihapus',
+            message: `Akses login untuk @${item.username} (${item.displayName || '-'}) telah berhasil dihapus dari daftar akun disetujui.`,
+            details: [
+              `Username: @${item.username}`,
+              `Nama: ${item.displayName || '-'}`,
+              ...(item.whatsapp ? [`WhatsApp: +${item.whatsapp}`] : []),
+              `Peran sebelumnya: ${item.role === 'admin' ? 'Admin' : 'Anggota'}`,
+            ],
+          };
+          setInlineNotice(feedback);
+          setActionPopup(feedback);
+        } catch (err) {
+          if (isQuotaExceededError(err)) onQuotaExceeded?.();
+          const msg = formatFirestoreUserError(err, 'Gagal menghapus akses pengguna.');
+          onToast(msg);
+          setActionPopup({
+            variant: 'error',
+            title: 'Gagal Menghapus Akun',
+            message: msg,
+          });
         } finally {
           onCloseConfirm();
         }
@@ -279,7 +382,32 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
       onConfirm: async () => {
         try {
           await deleteAccessRequest(req.uid);
-          onToast(`Riwayat pendaftaran @${req.username} dihapus.`);
+          const successMsg = `Riwayat pendaftaran @${req.username} berhasil dihapus.`;
+          onToast(successMsg);
+          const feedback: AdminActionFeedback = {
+            variant: 'deleted',
+            title: 'Riwayat Pendaftaran Berhasil Dihapus',
+            message: `Catatan pendaftaran @${req.username} (${req.memberName || '-'}) telah berhasil dihapus dari riwayat.`,
+            details: [
+              `Username: @${req.username}`,
+              `Nama Pendaftar: ${req.memberName || '-'}`,
+              `Status sebelumnya: ${req.status === 'approved' ? 'Disetujui' : 'Ditolak'}`,
+            ],
+          };
+          setInlineNotice(feedback);
+          setActionPopup(feedback);
+        } catch (err) {
+          if (isQuotaExceededError(err)) onQuotaExceeded?.();
+          const msg = formatFirestoreUserError(
+            err,
+            'Gagal menghapus riwayat pendaftaran.'
+          );
+          onToast(msg);
+          setActionPopup({
+            variant: 'error',
+            title: 'Gagal Menghapus Riwayat',
+            message: msg,
+          });
         } finally {
           onCloseConfirm();
         }
@@ -289,6 +417,45 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
 
   return (
     <div className="space-y-6">
+      {inlineNotice && (
+        <div
+          role="status"
+          className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            inlineNotice.variant === 'error'
+              ? 'border-red-200 bg-red-50 text-red-900'
+              : inlineNotice.variant === 'deleted'
+                ? 'border-rose-200 bg-rose-50 text-rose-900'
+                : inlineNotice.variant === 'rejected'
+                  ? 'border-amber-200 bg-amber-50 text-amber-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+          }`}
+        >
+          <div className="flex items-start gap-2.5">
+            {inlineNotice.variant === 'error' ? (
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+            ) : inlineNotice.variant === 'deleted' ? (
+              <Trash2 className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" />
+            ) : inlineNotice.variant === 'rejected' ? (
+              <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            ) : (
+              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" />
+            )}
+            <div>
+              <div className="font-semibold">{inlineNotice.title}</div>
+              <div className="mt-0.5 text-xs opacity-90">{inlineNotice.message}</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setInlineNotice(null)}
+            aria-label="Tutup pemberitahuan"
+            className="rounded p-1 opacity-70 transition-opacity hover:opacity-100"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* KPI Strip */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -740,6 +907,88 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
               <RotateCcw className="h-3.5 w-3.5" />
               <span>Reset Arisan</span>
             </button>
+          </div>
+        </div>
+      )}
+      {actionPopup && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-action-popup-title"
+          onClick={() => setActionPopup(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div
+                  className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border ${
+                    actionPopup.variant === 'error'
+                      ? 'border-red-200 bg-red-50 text-red-700'
+                      : actionPopup.variant === 'deleted'
+                        ? 'border-rose-200 bg-rose-50 text-rose-700'
+                        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {actionPopup.variant === 'error' ? (
+                    <AlertTriangle className="h-5 w-5" />
+                  ) : actionPopup.variant === 'deleted' ? (
+                    <Trash2 className="h-5 w-5" />
+                  ) : (
+                    <CheckCircle2 className="h-5 w-5" />
+                  )}
+                </div>
+                <div>
+                  <h3
+                    id="admin-action-popup-title"
+                    className="font-display text-base font-bold text-slate-900"
+                  >
+                    {actionPopup.title}
+                  </h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
+                    {actionPopup.message}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActionPopup(null)}
+                aria-label="Tutup popup"
+                className="rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {actionPopup.details && actionPopup.details.length > 0 && (
+              <ul className="mt-4 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-700">
+                {actionPopup.details.map((item, idx) => (
+                  <li key={idx} className="flex items-start gap-2">
+                    <span className="font-mono text-slate-400">•</span>
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <div className="mt-6 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setActionPopup(null)}
+                className={`min-h-[40px] rounded-lg px-5 py-2 text-sm font-semibold text-white transition-colors ${
+                  actionPopup.variant === 'error'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : actionPopup.variant === 'deleted'
+                      ? 'bg-slate-900 hover:bg-slate-800'
+                      : 'bg-emerald-700 hover:bg-emerald-800'
+                }`}
+              >
+                OK, Mengerti
+              </button>
+            </div>
           </div>
         </div>
       )}
