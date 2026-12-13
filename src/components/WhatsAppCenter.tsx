@@ -45,12 +45,14 @@ export const WhatsAppCenter: React.FC<WhatsAppCenterProps> = ({
   onMarkWaSent,
 }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const mulangRows = rows.filter((r) => r.mode === 'MULANG');
   const [selectedPreviewId, setSelectedPreviewId] = useState<string>(
-    rows.find((r) => !r.paid)?.member.id || rows[0]?.member.id || ''
+    mulangRows.find((r) => !r.paid)?.member.id || mulangRows[0]?.member.id || ''
   );
 
-  const unpaidRows = rows.filter((r) => !r.paid);
-  const previewRow = rows.find((r) => r.member.id === selectedPreviewId) || rows[0];
+  const unpaidMulangRows = mulangRows.filter((r) => !r.paid);
+  const previewRow =
+    mulangRows.find((r) => r.member.id === selectedPreviewId) || mulangRows[0];
 
   const handleCopy = async (text: string, id: string) => {
     try {
@@ -92,7 +94,7 @@ export const WhatsAppCenter: React.FC<WhatsAppCenterProps> = ({
               </h2>
             </div>
             <p className="mt-1 text-sm text-slate-600">
-              Pesan pengingat dibuat otomatis untuk setiap anggota penyetor lengkap dengan rincian Mulang/Naro dan kas anggota. Tuan Rumah otomatis tidak masuk daftar tagihan setoran.
+              Daftar pengingat WhatsApp menampilkan khusus anggota dengan kewajiban <strong>Mulang</strong> (wajib). Anggota dengan setoran <strong>Naro</strong> dan Tuan Rumah tidak ditampilkan pada daftar pengingat.
             </p>
           </div>
 
@@ -175,10 +177,10 @@ export const WhatsAppCenter: React.FC<WhatsAppCenterProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
             <div>
               <h3 className="font-display text-sm font-bold text-slate-900">
-                Daftar Pengingat Penyetor ({unpaidRows.length} Belum Lunas)
+                Daftar Pengingat Penyetor Mulang ({unpaidMulangRows.length} Belum Lunas)
               </h3>
               <p className="text-xs text-slate-500">
-                Klik Kirim WA untuk membuka WhatsApp langsung dengan tagihan personal anggota.
+                Hanya menampilkan penyetor wajib (Mulang). Penyetor Naro tidak ditampilkan di daftar ini.
               </p>
             </div>
             <button
@@ -201,11 +203,16 @@ export const WhatsAppCenter: React.FC<WhatsAppCenterProps> = ({
           </div>
 
           <div className="divide-y divide-slate-100">
-            {rows.map((row) => {
-              const personalMsg = buildWhatsAppMessage(row, period, hostName, config);
-              const waLink = `https://wa.me/${row.member.whatsapp.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                personalMsg
-              )}`;
+            {mulangRows.length === 0 ? (
+              <div className="px-5 py-10 text-center text-sm text-slate-500">
+                Tidak ada anggota dengan kewajiban Mulang pada periode ini. Anggota mode Naro tidak ditampilkan pada daftar pengingat.
+              </div>
+            ) : (
+              mulangRows.map((row) => {
+                const personalMsg = buildWhatsAppMessage(row, period, hostName, config);
+                const waLink = `https://wa.me/${row.member.whatsapp.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
+                  personalMsg
+                )}`;
 
               return (
                 <div
@@ -284,8 +291,9 @@ export const WhatsAppCenter: React.FC<WhatsAppCenterProps> = ({
                     </a>
                   </div>
                 </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
         </div>
 
@@ -344,7 +352,7 @@ export const WhatsAppCenter: React.FC<WhatsAppCenterProps> = ({
                   onChange={(e) => setSelectedPreviewId(e.target.value)}
                   className="h-8 max-w-[180px] rounded-md border border-slate-200 bg-slate-50 px-2 text-xs text-slate-800"
                 >
-                  {rows.map((r) => (
+                  {mulangRows.map((r) => (
                     <option key={r.member.id} value={r.member.id}>
                       {r.member.nama}
                     </option>
