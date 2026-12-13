@@ -207,3 +207,18 @@ export interface MemberPersonalLedgerData {
   personalPairs: MulangNaroPairSummary[];
   periodHistory: PersonalPeriodHistoryItem[];
 }
+
+export interface KasExpenseRecord {
+  id: string;
+  tanggal: string; // YYYY-MM-DD
+  nominal: number;
+  keterangan: string;
+  notaDataUrl: string;
+  notaFileName: string;
+  createdByUid: string;
+  createdByUsername: string;
+  createdByName: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+

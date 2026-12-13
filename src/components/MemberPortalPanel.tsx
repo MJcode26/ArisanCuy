@@ -1,20 +1,26 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownCircle,
   ArrowRightLeft,
+  ArrowUpCircle,
   CalendarClock,
   CheckCircle2,
   Clock,
+  FileImage,
   Home,
   Phone,
   Search,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import {
   ArisanPublicDirectoryData,
+  KasExpenseRecord,
   MemberPersonalLedgerData,
 } from '../types/arisan';
 import { formatDateTimeID, formatRupiah } from '../data/initialArisan';
+import { formatDateYMD } from '../services/kasService';
 
 export type MemberPortalTab = 'kas' | 'members' | 'mulang_naro' | 'hosts';
 
@@ -23,6 +29,7 @@ interface MemberPortalPanelProps {
   username: string;
   directory: ArisanPublicDirectoryData | null;
   personalLedger: MemberPersonalLedgerData | null;
+  kasExpenses?: KasExpenseRecord[];
 }
 
 export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
@@ -30,8 +37,27 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
   username,
   directory,
   personalLedger,
+  kasExpenses = [],
 }) => {
   const [searchMember, setSearchMember] = useState('');
+  const [searchExpense, setSearchExpense] = useState('');
+  const [previewNota, setPreviewNota] = useState<KasExpenseRecord | null>(null);
+
+  const totalKasKeluar = useMemo(
+    () => kasExpenses.reduce((sum, item) => sum + item.nominal, 0),
+    [kasExpenses]
+  );
+
+  const filteredExpenses = useMemo(() => {
+    const q = searchExpense.trim().toLowerCase();
+    if (!q) return kasExpenses;
+    return kasExpenses.filter(
+      (item) =>
+        item.keterangan.toLowerCase().includes(q) ||
+        item.createdByName.toLowerCase().includes(q) ||
+        item.tanggal.includes(q)
+    );
+  }, [kasExpenses, searchExpense]);
 
   const filteredMembers = useMemo(() => {
     const list = directory?.members || [];
@@ -63,52 +89,53 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Tab 1: Uang Kas */}
+      {/* Tab 1: Uang Kas (Baca-Saja untuk Anggota) */}
       {activeTab === 'kas' && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="rounded-xl border border-slate-200 bg-white p-5">
               <div className="text-xs font-medium text-slate-500">
-                Total Uang Kas Terkumpul
+                Sisa Saldo Uang Kas Saat Ini
               </div>
               <div className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
+                {formatRupiah(directory.kasSummary.cumulativeKas - totalKasKeluar)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500">
+                Total pemasukan dikurangi pengeluaran
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <div className="text-xs font-medium text-slate-500">
+                Total Pemasukan Kas
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
                 {formatRupiah(directory.kasSummary.cumulativeKas)}
               </div>
-              <div className="mt-1 text-xs text-slate-500">
-                Akumulasi seluruh periode berjalan
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="text-xs font-medium text-slate-500">
-                Kas Anggota per Setoran
-              </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                {formatRupiah(directory.kasSummary.kasAnggota)}
-              </div>
-              <div className="mt-1 text-xs text-slate-500">
-                Iuran kas rutin tiap penyetor
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
-              <div className="text-xs font-medium text-slate-500">
-                Kas Tuan Rumah per Bulan
-              </div>
-              <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+              <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+                Anggota {formatRupiah(directory.kasSummary.kasAnggota)} · Host{' '}
                 {formatRupiah(directory.kasSummary.kasTuanRumah)}
               </div>
-              <div className="mt-1 text-xs text-slate-500">
-                Potongan kas dari penerima arisan
+            </div>
+
+            <div className="rounded-xl border border-slate-200 bg-white p-5">
+              <div className="text-xs font-medium text-slate-500">
+                Total Pengeluaran Kas
+              </div>
+              <div className="mt-2 font-mono text-2xl font-bold text-amber-700 tabular-nums">
+                {formatRupiah(totalKasKeluar)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+                {kasExpenses.length} catatan penggunaan kas
               </div>
             </div>
           </div>
 
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center gap-2 border-b border-slate-200 px-6 py-4">
-              <Wallet className="h-4 w-4 text-emerald-700" />
+              <ArrowDownCircle className="h-4 w-4 text-emerald-700" />
               <h2 className="font-display text-base font-bold text-slate-900">
-                Rincian Uang Kas per Bulan
+                Riwayat Pemasukan Uang Kas Setiap Bulan
               </h2>
             </div>
 
@@ -120,7 +147,7 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
                     <th className="px-4 py-3">Tuan Rumah</th>
                     <th className="px-4 py-3 text-right">Kas Anggota Masuk</th>
                     <th className="px-4 py-3 text-right">Kas Tuan Rumah</th>
-                    <th className="px-6 py-3 text-right">Total Kas Periode</th>
+                    <th className="px-6 py-3 text-right">Total Pemasukan</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -139,7 +166,7 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
                         {formatRupiah(item.kasTuanRumah)}
                       </td>
                       <td className="px-6 py-3.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                        {formatRupiah(item.totalKasMasuk)}
+                        +{formatRupiah(item.totalKasMasuk)}
                       </td>
                     </tr>
                   ))}
@@ -147,6 +174,147 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
               </table>
             </div>
           </div>
+
+          <div className="rounded-xl border border-slate-200 bg-white">
+            <div className="flex flex-col gap-3 border-b border-slate-200 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-2">
+                <ArrowUpCircle className="h-4 w-4 text-amber-700" />
+                <div>
+                  <h2 className="font-display text-base font-bold text-slate-900">
+                    Riwayat Pengeluaran Uang Kas ({filteredExpenses.length})
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Catatan penggunaan uang kas oleh Admin beserta keterangan dan bukti nota
+                    jika tersedia.
+                  </p>
+                </div>
+              </div>
+              <div className="relative w-full sm:w-64">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchExpense}
+                  onChange={(e) => setSearchExpense(e.target.value)}
+                  placeholder="Cari keterangan pengeluaran..."
+                  className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600">
+                    <th className="px-6 py-3">Tanggal</th>
+                    <th className="px-4 py-3">Keterangan Penggunaan</th>
+                    <th className="px-4 py-3">Dicatat Oleh</th>
+                    <th className="px-4 py-3">Nota</th>
+                    <th className="px-6 py-3 text-right">Nominal Keluar</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {filteredExpenses.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={5}
+                        className="px-6 py-8 text-center text-sm text-slate-500"
+                      >
+                        {kasExpenses.length === 0
+                          ? 'Belum ada pengeluaran uang kas yang dicatat oleh Admin.'
+                          : 'Tidak ada pengeluaran yang cocok dengan pencarian.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredExpenses.map((item) => (
+                      <tr key={item.id} className="hover:bg-slate-50/70">
+                        <td className="px-6 py-3.5 font-mono text-xs text-slate-700 whitespace-nowrap tabular-nums">
+                          {formatDateYMD(item.tanggal)}
+                        </td>
+                        <td className="px-4 py-3.5 text-sm text-slate-900">
+                          {item.keterangan}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-600 whitespace-nowrap">
+                          {item.createdByName || `@${item.createdByUsername}`}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs whitespace-nowrap">
+                          {item.notaDataUrl ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewNota(item)}
+                              className="inline-flex items-center gap-1.5 font-semibold text-emerald-700 hover:text-emerald-800 hover:underline"
+                            >
+                              <FileImage className="h-3.5 w-3.5" />
+                              <span>Lihat Nota</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-400">Tanpa nota</span>
+                          )}
+                        </td>
+                        <td className="px-6 py-3.5 text-right font-mono text-xs font-bold text-amber-700 whitespace-nowrap tabular-nums">
+                          -{formatRupiah(item.nominal)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {previewNota && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
+              <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white shadow-xl">
+                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+                  <div className="min-w-0">
+                    <h3 className="truncate font-display text-sm font-bold text-slate-900">
+                      Bukti Nota Penggunaan Kas
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {formatDateYMD(previewNota.tanggal)} ·{' '}
+                      {formatRupiah(previewNota.nominal)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewNota(null)}
+                    className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                    aria-label="Tutup pratinjau nota"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="space-y-3 p-5">
+                  <p className="text-xs text-slate-700">{previewNota.keterangan}</p>
+                  <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                    <img
+                      src={previewNota.notaDataUrl}
+                      alt={`Nota ${previewNota.keterangan}`}
+                      className="max-h-[60vh] w-full object-contain"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <a
+                      href={previewNota.notaDataUrl}
+                      download={
+                        previewNota.notaFileName || `nota-${previewNota.tanggal}.jpg`
+                      }
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <Wallet className="h-3.5 w-3.5 text-emerald-700" />
+                      <span>Unduh Gambar Nota</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewNota(null)}
+                      className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800"
+                    >
+                      Tutup
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -391,6 +391,92 @@
         "updatedAt"
       ]
     },
+    "KasExpense": {
+      "title": "KasExpense",
+      "description": "Catatan pengeluaran / penggunaan uang kas arisan beserta keterangan wajib dan bukti nota opsional (hanya Admin yang dapat menambah, mengubah, atau menghapus).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen pengeluaran uang kas."
+        },
+        "tanggal": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Tanggal penggunaan uang kas (YYYY-MM-DD)."
+        },
+        "nominal": {
+          "type": "number",
+          "description": "Jumlah uang kas yang digunakan (Rupiah, > 0)."
+        },
+        "keterangan": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300,
+          "description": "Keterangan wajib untuk keperluan apa uang kas digunakan."
+        },
+        "notaDataUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200000,
+          "description": "Data URL gambar nota terkompresi (opsional, string kosong jika tanpa nota)."
+        },
+        "notaFileName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Nama file nota opsional."
+        },
+        "createdByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin yang mencatat penggunaan uang kas."
+        },
+        "createdByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username admin pencatat."
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Nama tampilan admin pencatat."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pencatatan awal (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        }
+      },
+      "required": [
+        "id",
+        "tanggal",
+        "nominal",
+        "keterangan",
+        "notaDataUrl",
+        "notaFileName",
+        "createdByUid",
+        "createdByUsername",
+        "createdByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "TestConnection": {
       "title": "TestConnection",
       "description": "Dokumen uji konektivitas Firestore saat startup aplikasi.",
@@ -440,6 +526,12 @@
         "$ref": "#/entities/MemberPersonalLedger"
       },
       "description": "Ringkasan mulang-naro pribadi per UID akun anggota."
+    },
+    "/kas_expenses/{expenseId}": {
+      "schema": {
+        "$ref": "#/entities/KasExpense"
+      },
+      "description": "Riwayat penggunaan / pengeluaran uang kas arisan beserta keterangan wajib dan nota opsional."
     },
     "/test/connection": {
       "schema": {

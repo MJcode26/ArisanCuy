@@ -261,6 +261,47 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidKasExpense(data) {
+      return data.keys().hasAll([
+          'id',
+          'tanggal',
+          'nominal',
+          'keterangan',
+          'notaDataUrl',
+          'notaFileName',
+          'createdByUid',
+          'createdByUsername',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'tanggal',
+          'nominal',
+          'keterangan',
+          'notaDataUrl',
+          'notaFileName',
+          'createdByUid',
+          'createdByUsername',
+          'createdByName',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.tanggal is string && data.tanggal.size() == 10 && data.tanggal.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.nominal is number && data.nominal > 0 && data.nominal <= 1000000000
+        && data.keterangan is string && data.keterangan.size() >= 3 && data.keterangan.size() <= 300
+        && data.notaDataUrl is string && data.notaDataUrl.size() <= 200000
+        && (data.notaDataUrl == '' || data.notaDataUrl.matches('^data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$'))
+        && data.notaFileName is string && data.notaFileName.size() <= 120
+        && isValidId(data.createdByUid)
+        && isValidUsernameFormat(data.createdByUsername)
+        && data.createdByName is string && data.createdByName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection: system_config (First-Run Admin Bootstrap Lock) ---
     match /system_config/{docId} {
       allow get: if isValidAuthIdentity() && isValidId(docId) && docId == 'bootstrap';
@@ -419,6 +460,39 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: kas_expenses (Admin-Only Writes, Approved Member Read-Only Transparency) ---
+    match /kas_expenses/{expenseId} {
+      allow get: if isApprovedUser() && isValidId(expenseId);
+      allow list: if isApprovedUser();
+
+      allow create: if isAdmin()
+        && isValidId(expenseId)
+        && isValidKasExpense(incoming())
+        && incoming().id == expenseId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(expenseId)
+        && isValidKasExpense(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdByUsername == existing().createdByUsername
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'tanggal',
+          'nominal',
+          'keterangan',
+          'notaDataUrl',
+          'notaFileName',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(expenseId);
     }
 
     // --- Collection: test/connection ---

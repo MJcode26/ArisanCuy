@@ -14,6 +14,7 @@ export interface DirtyDozenCase {
     | 'arisan_admin'
     | 'arisan_public'
     | 'member_ledgers'
+    | 'kas_expenses'
     | 'test';
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   actor: 'unauthenticated' | 'member' | 'otherUser' | 'admin';
@@ -196,5 +197,58 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     docId: '',
     expected: 'PERMISSION_DENIED',
     mitigatingRule: 'member_ledgers allow list restricted to isAdmin()',
+  },
+  {
+    id: 'DD-13-member-create-kas-expense',
+    collection: 'kas_expenses',
+    operation: 'create',
+    actor: 'member',
+    docId: 'exp_001',
+    payload: {
+      id: 'exp_001',
+      tanggal: '2026-12-13',
+      nominal: 50000,
+      keterangan: 'Beli snack arisan',
+      notaDataUrl: '',
+      notaFileName: '',
+      createdByUid: 'memberUid',
+      createdByUsername: 'ratna',
+      createdByName: 'Ratna Dewi',
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+    mitigatingRule: 'kas_expenses allow create, update, delete restricted strictly to isAdmin()',
+  },
+  {
+    id: 'DD-14-admin-create-kas-expense-empty-keterangan',
+    collection: 'kas_expenses',
+    operation: 'create',
+    actor: 'admin',
+    docId: 'exp_002',
+    payload: {
+      id: 'exp_002',
+      tanggal: '2026-12-13',
+      nominal: 50000,
+      keterangan: '',
+      notaDataUrl: '',
+      notaFileName: '',
+      createdByUid: 'adminUid',
+      createdByUsername: 'admin',
+      createdByName: 'Admin',
+      createdAt: 'REQUEST_TIME',
+      updatedAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+    mitigatingRule: 'isValidKasExpense enforces keterangan.size() >= 3 && keterangan.size() <= 300',
+  },
+  {
+    id: 'DD-15-member-delete-kas-expense',
+    collection: 'kas_expenses',
+    operation: 'delete',
+    actor: 'member',
+    docId: 'exp_001',
+    expected: 'PERMISSION_DENIED',
+    mitigatingRule: 'kas_expenses allow delete restricted strictly to isAdmin()',
   },
 ];

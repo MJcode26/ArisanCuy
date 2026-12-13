@@ -33,8 +33,10 @@ import {
   ComputedLedgerRow,
   ConfirmDialogState,
   InvitationLetterData,
+  KasExpenseRecord,
   Member,
   MemberPersonalLedgerData,
+  MonthlyKasSummary,
   SheetSyncState,
 } from './types/arisan';
 import {
@@ -92,12 +94,15 @@ import { MembersCrudPanel } from './components/MembersCrudPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { LoginWall } from './components/LoginWall';
 import { AdminAccessPanel } from './components/AdminAccessPanel';
+import { KasPanel } from './components/KasPanel';
 import { MemberPortalPanel, MemberPortalTab } from './components/MemberPortalPanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { toRomanNumeral } from './services/invitationExport';
+import { clearAllKasExpenses, subscribeKasExpenses } from './services/kasService';
 
 type ActiveTab =
   | 'ledger'
+  | 'kas'
   | 'members'
   | 'matrix'
   | 'whatsapp'
@@ -220,6 +225,7 @@ export function KasArisanApp() {
   const [accessRequests, setAccessRequests] = useState<AccessRequestRecord[]>([]);
   const [publicDirectory, setPublicDirectory] = useState<ArisanPublicDirectoryData | null>(null);
   const [personalLedger, setPersonalLedger] = useState<MemberPersonalLedgerData | null>(null);
+  const [kasExpenses, setKasExpenses] = useState<KasExpenseRecord[]>([]);
   const [adminStateReady, setAdminStateReady] = useState(false);
   const [allowedUsersReady, setAllowedUsersReady] = useState(false);
   const syncCacheRef = useRef<SyncHashCache>(createEmptySyncHashCache());
@@ -510,6 +516,23 @@ export function KasArisanApp() {
     };
   }, [user?.uid, accessState.status, accessState.role]);
 
+  // Subscribe to kas_expenses for all approved users (Admin & Member read transparency)
+  useEffect(() => {
+    if (!authReady || !user?.uid || accessState.status !== 'approved') {
+      setKasExpenses([]);
+      return;
+    }
+
+    const unsubKas = subscribeKasExpenses(
+      (items) => setKasExpenses(items),
+      (err) => handleFirestoreException(err)
+    );
+
+    return () => {
+      unsubKas();
+    };
+  }, [authReady, user?.uid, accessState.status]);
+
   // Guard admin tab if role changes
   useEffect(() => {
     if (activeTab === 'admin' && accessState.role !== 'admin') {
@@ -555,6 +578,30 @@ export function KasArisanApp() {
       0
     );
   }, [allRowsByPeriod, config]);
+
+  const monthlyKasList = useMemo<MonthlyKasSummary[]>(() => {
+    return [...periods]
+      .sort((a, b) => a.periodeKe - b.periodeKe)
+      .map((p) => {
+        const pRows = allRowsByPeriod[p.id] || [];
+        const pSettlement = computePeriodSettlement(pRows, config);
+        return {
+          periodId: p.id,
+          periodeKe: p.periodeKe,
+          bulanLabel: p.bulanLabel,
+          tuanRumahNama: memberMap[p.tuanRumahId] || 'Tuan Rumah',
+          kasAnggotaPaid: pSettlement.kasAnggotaPaid,
+          kasTuanRumah: pSettlement.kasTuanRumah,
+          totalKasMasuk: pSettlement.totalKasMasukPeriode,
+        };
+      });
+  }, [periods, allRowsByPeriod, config, memberMap]);
+
+  const totalKasKeluar = useMemo(
+    () => kasExpenses.reduce((sum, item) => sum + item.nominal, 0),
+    [kasExpenses]
+  );
+  const sisaSaldoKas = cumulativeKas - totalKasKeluar;
 
   const { pairs, balances } = useMemo(
     () => computeMulangNaroPairs(periods, members, config),
@@ -909,14 +956,14 @@ export function KasArisanApp() {
         'Seluruh riwayat periode bulanan, status setoran lunas, uang kas masuk, dan catatan utang-piutang Mulang-Naro akan dihapus lalu arisan dimulai ulang dari Bulan ke-1.',
       details: [
         `${periods.length} periode arisan beserta seluruh catatan pembayaran akan dihapus`,
-        `Saldo kas tercatat (${formatRupiah(cumulativeKas)}) direset ke Rp 0`,
+        `Saldo kas tercatat (${formatRupiah(sisaSaldoKas)}) dan ${kasExpenses.length} catatan pengeluaran kas akan dihapus`,
         `Daftar ${members.length} anggota & aturan tarif tetap dipertahankan`,
         'Perubahan ini hanya dapat dilakukan oleh Admin dan langsung tersinkron ke semua anggota.',
       ],
       confirmLabel: 'Ya, Reset & Ulang Arisan',
       cancelLabel: 'Batal',
       variant: 'danger',
-      onConfirm: () => {
+      onConfirm: async () => {
         if (!isAdmin) return;
 
         const nowDate = new Date();
@@ -939,6 +986,7 @@ export function KasArisanApp() {
           entries: {},
         };
 
+        await clearAllKasExpenses().catch(() => undefined);
         localStorage.removeItem(STORAGE_KEY);
         setPeriods([freshPeriod]);
         setActivePeriodId(freshId);
@@ -1239,6 +1287,7 @@ export function KasArisanApp() {
     badge?: number;
   }> = [
     { id: 'ledger', label: 'Pencatatan Bulanan', icon: <LayoutGrid className="h-4 w-4" /> },
+    { id: 'kas', label: 'Uang Kas', icon: <Wallet className="h-4 w-4" /> },
     { id: 'members', label: 'Anggota', icon: <Users className="h-4 w-4" /> },
     { id: 'matrix', label: 'Mulang-Naro', icon: <ArrowRightLeft className="h-4 w-4" /> },
     { id: 'whatsapp', label: 'Pengingat WhatsApp', icon: <MessageCircle className="h-4 w-4" /> },
@@ -1562,6 +1611,7 @@ export function KasArisanApp() {
               username={authEmailToUsername(user.email)}
               directory={publicDirectory}
               personalLedger={personalLedger}
+              kasExpenses={kasExpenses}
             />
           ) : (
             <>
@@ -1711,7 +1761,7 @@ export function KasArisanApp() {
                     {formatRupiah(settlement.totalKasMasukPeriode)}
                   </div>
                   <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-                    {paidCount}/{activeRows.length} selesai · Saldo kas: {formatRupiah(cumulativeKas)}
+                    {paidCount}/{activeRows.length} selesai · Sisa kas: {formatRupiah(sisaSaldoKas)}
                   </div>
                 </div>
               </div>
@@ -1727,6 +1777,28 @@ export function KasArisanApp() {
                 onMarkWaSent={handleMarkWaSent}
               />
             </div>
+          )}
+
+          {activeTab === 'kas' && isAdmin && user && (
+            <KasPanel
+              adminUser={user}
+              adminDisplayName={
+                accessState.allowedRecord?.displayName ||
+                authEmailToUsername(user.email) ||
+                'Admin'
+              }
+              config={config}
+              monthlyKas={monthlyKasList}
+              cumulativeKasMasuk={cumulativeKas}
+              expenses={kasExpenses}
+              onRequestConfirm={(dialog) => setConfirmDialog(dialog)}
+              onCloseConfirm={() => setConfirmDialog(null)}
+              onToast={showToast}
+              onQuotaExceeded={() => {
+                syncPausedByQuotaRef.current = true;
+                setQuotaExceededBanner(true);
+              }}
+            />
           )}
 
           {activeTab === 'members' && (
