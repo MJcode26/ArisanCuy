@@ -6,7 +6,10 @@ import {
   Clock,
   Edit3,
   MessageCircle,
+  Minus,
+  Plus,
   Search,
+  X,
 } from 'lucide-react';
 import {
   ArisanConfig,
@@ -49,10 +52,18 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
     return true;
   });
 
+  const NARO_STEP = 50000;
+
   const startEditNaro = (row: ComputedLedgerRow) => {
     if (row.mode !== 'NARO') return;
     setEditingMemberId(row.member.id);
     setDraftAmount(String(row.nominalSetoran));
+  };
+
+  const adjustDraftAmount = (delta: number) => {
+    const current = Math.max(0, Number(draftAmount.replace(/[^0-9]/g, '')) || 0);
+    const next = Math.max(0, current + delta);
+    setDraftAmount(String(next));
   };
 
   const commitEditNaro = (memberId: string) => {
@@ -188,8 +199,22 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                     <td className="px-3 py-3 text-right font-mono tabular-nums">
                       {isEditing ? (
                         <div className="inline-flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => adjustDraftAmount(-NARO_STEP)}
+                            disabled={
+                              (Number(draftAmount.replace(/[^0-9]/g, '')) || 0) <= 0
+                            }
+                            title="Kurangi Rp 50.000"
+                            aria-label="Kurangi nominal naro Rp 50.000"
+                            className="flex h-8 w-8 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
                           <input
                             type="number"
+                            min={0}
+                            step={NARO_STEP}
                             value={draftAmount}
                             onChange={(e) => setDraftAmount(e.target.value)}
                             onKeyDown={(e) => {
@@ -197,15 +222,34 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                               if (e.key === 'Escape') setEditingMemberId(null);
                             }}
                             autoFocus
-                            className="h-8 w-28 rounded border border-emerald-600 bg-white px-2 text-right font-mono text-xs text-slate-900 focus:outline-none"
+                            className="h-8 w-24 rounded border border-emerald-600 bg-white px-2 text-right font-mono text-xs text-slate-900 tabular-nums focus:outline-none"
                           />
                           <button
                             type="button"
+                            onClick={() => adjustDraftAmount(NARO_STEP)}
+                            title="Tambah Rp 50.000"
+                            aria-label="Tambah nominal naro Rp 50.000"
+                            className="flex h-8 w-8 items-center justify-center rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => commitEditNaro(row.member.id)}
+                            title="Simpan nominal naro"
                             aria-label="Simpan nominal naro"
                             className="flex h-8 w-8 items-center justify-center rounded bg-emerald-700 text-white hover:bg-emerald-800"
                           >
                             <Check className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingMemberId(null)}
+                            title="Batal"
+                            aria-label="Batalkan ubah nominal naro"
+                            className="flex h-8 w-8 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                          >
+                            <X className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       ) : (
