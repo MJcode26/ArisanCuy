@@ -1,0 +1,429 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidUsernameFormat(username) {
+      return username is string
+        && username.size() >= 3
+        && username.size() <= 32
+        && username.matches('^[a-z0-9][a-z0-9._\\-]{2,31}$');
+    }
+
+    function isValidAuthIdentity() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && (
+          request.auth.token.email.lower().matches('^[a-z0-9][a-z0-9._\\-]{2,31}@kasarisan\\.app$')
+          || request.auth.token.email_verified == true
+        );
+    }
+
+    function isPrimaryAdmin(userId) {
+      return exists(/databases/$(database)/documents/system_config/bootstrap)
+        && get(/databases/$(database)/documents/system_config/bootstrap).data.adminUid == userId;
+    }
+
+    function isAllowedAdminRecord() {
+      return isValidAuthIdentity()
+        && exists(/databases/$(database)/documents/allowed_users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/allowed_users/$(request.auth.uid)).data.role == 'admin'
+        && get(/databases/$(database)/documents/allowed_users/$(request.auth.uid)).data.aktif == true;
+    }
+
+    function isAdmin() {
+      return isAllowedAdminRecord();
+    }
+
+    function isApprovedUser() {
+      return isValidAuthIdentity()
+        && exists(/databases/$(database)/documents/allowed_users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/allowed_users/$(request.auth.uid)).data.aktif == true;
+    }
+
+    // --- Validation Blueprints (Synchronicity with firebase-blueprint.json) ---
+    function isValidBootstrap(data) {
+      return data.keys().hasAll(['claimed', 'adminUid', 'adminUsername', 'claimedAt'])
+        && data.keys().hasOnly(['claimed', 'adminUid', 'adminUsername', 'claimedAt'])
+        && data.claimed is bool
+        && data.claimed == true
+        && isValidId(data.adminUid)
+        && isValidUsernameFormat(data.adminUsername)
+        && data.claimedAt is timestamp;
+    }
+
+    function isValidAllowedUser(data) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'displayName',
+          'whatsapp',
+          'memberId',
+          'role',
+          'aktif',
+          'note',
+          'addedByUid',
+          'addedByUsername',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'displayName',
+          'whatsapp',
+          'memberId',
+          'role',
+          'aktif',
+          'note',
+          'addedByUid',
+          'addedByUsername',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isValidUsernameFormat(data.username)
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.whatsapp is string && data.whatsapp.size() <= 20 && data.whatsapp.matches('^[0-9]*$')
+        && data.memberId is string && data.memberId.size() <= 128
+        && data.role in ['admin', 'member']
+        && data.aktif is bool
+        && data.note is string && data.note.size() <= 240
+        && isValidId(data.addedByUid)
+        && isValidUsernameFormat(data.addedByUsername)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccessRequest(data) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'memberName',
+          'whatsapp',
+          'note',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'memberName',
+          'whatsapp',
+          'note',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isValidUsernameFormat(data.username)
+        && data.memberName is string && data.memberName.size() >= 2 && data.memberName.size() <= 100
+        && data.whatsapp is string && data.whatsapp.size() >= 9 && data.whatsapp.size() <= 20 && data.whatsapp.matches('^[0-9]{9,20}$')
+        && data.note is string && data.note.size() <= 240
+        && data.status in ['pending', 'approved', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArisanAdminState(data) {
+      return data.keys().hasAll([
+          'config',
+          'members',
+          'periods',
+          'activePeriodId',
+          'invitation',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'config',
+          'members',
+          'periods',
+          'activePeriodId',
+          'invitation',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.config is map
+        && data.members is list && data.members.size() <= 200
+        && (data.members.size() == 0 || data.members[0] is map)
+        && data.periods is list && data.periods.size() <= 120
+        && (data.periods.size() == 0 || data.periods[0] is map)
+        && isValidId(data.activePeriodId)
+        && data.invitation is map
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArisanPublicDirectory(data) {
+      return data.keys().hasAll([
+          'namaGrup',
+          'totalMembers',
+          'activeMembersCount',
+          'members',
+          'kasSummary',
+          'periodsHostInfo',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'namaGrup',
+          'totalMembers',
+          'activeMembersCount',
+          'members',
+          'kasSummary',
+          'periodsHostInfo',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.namaGrup is string && data.namaGrup.size() >= 1 && data.namaGrup.size() <= 120
+        && data.totalMembers is number && data.totalMembers >= 0 && data.totalMembers <= 200
+        && data.activeMembersCount is number && data.activeMembersCount >= 0 && data.activeMembersCount <= 200
+        && data.members is list && data.members.size() <= 200
+        && (data.members.size() == 0 || data.members[0] is map)
+        && data.kasSummary is map
+        && data.periodsHostInfo is list && data.periodsHostInfo.size() <= 120
+        && (data.periodsHostInfo.size() == 0 || data.periodsHostInfo[0] is map)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemberLedger(data) {
+      return data.keys().hasAll([
+          'uid',
+          'username',
+          'memberId',
+          'memberNama',
+          'whatsapp',
+          'totalPiutangNaro',
+          'totalHutangMulang',
+          'netBalance',
+          'alreadyHosted',
+          'hostedPeriodLabel',
+          'personalPairs',
+          'periodHistory',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'username',
+          'memberId',
+          'memberNama',
+          'whatsapp',
+          'totalPiutangNaro',
+          'totalHutangMulang',
+          'netBalance',
+          'alreadyHosted',
+          'hostedPeriodLabel',
+          'personalPairs',
+          'periodHistory',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && isValidUsernameFormat(data.username)
+        && data.memberId is string && data.memberId.size() <= 128
+        && data.memberNama is string && data.memberNama.size() <= 100
+        && data.whatsapp is string && data.whatsapp.size() <= 20
+        && data.totalPiutangNaro is number
+        && data.totalHutangMulang is number
+        && data.netBalance is number
+        && data.alreadyHosted is bool
+        && data.hostedPeriodLabel is string && data.hostedPeriodLabel.size() <= 100
+        && data.personalPairs is list && data.personalPairs.size() <= 200
+        && (data.personalPairs.size() == 0 || data.personalPairs[0] is map)
+        && data.periodHistory is list && data.periodHistory.size() <= 120
+        && (data.periodHistory.size() == 0 || data.periodHistory[0] is map)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection: system_config (First-Run Admin Bootstrap Lock) ---
+    match /system_config/{docId} {
+      allow get: if isValidAuthIdentity() && isValidId(docId) && docId == 'bootstrap';
+      allow list: if false;
+
+      allow create: if isValidAuthIdentity()
+        && isValidId(docId)
+        && docId == 'bootstrap'
+        && isValidBootstrap(incoming())
+        && incoming().adminUid == request.auth.uid
+        && request.auth.token.email.lower() == incoming().adminUsername + '@kasarisan.app'
+        && incoming().claimedAt == request.time
+        && !exists(/databases/$(database)/documents/system_config/bootstrap)
+        && existsAfter(/databases/$(database)/documents/allowed_users/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/allowed_users/$(request.auth.uid)).data.role == 'admin'
+        && getAfter(/databases/$(database)/documents/allowed_users/$(request.auth.uid)).data.aktif == true;
+
+      allow update, delete: if false;
+    }
+
+    // --- Collection: allowed_users (Approved Username Accounts) ---
+    match /allowed_users/{userId} {
+      allow get: if isValidAuthIdentity() && isValidId(userId) && (
+        userId == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isAdmin();
+
+      allow create: if isValidAuthIdentity()
+        && isValidId(userId)
+        && isValidAllowedUser(incoming())
+        && incoming().uid == userId
+        && incoming().addedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            userId == request.auth.uid
+            && request.auth.token.email.lower() == incoming().username + '@kasarisan.app'
+            && incoming().role == 'admin'
+            && incoming().aktif == true
+            && !exists(/databases/$(database)/documents/system_config/bootstrap)
+            && existsAfter(/databases/$(database)/documents/system_config/bootstrap)
+            && getAfter(/databases/$(database)/documents/system_config/bootstrap).data.adminUid == request.auth.uid
+          )
+        );
+
+      allow update: if isAdmin()
+        && isValidId(userId)
+        && isValidAllowedUser(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'whatsapp',
+          'memberId',
+          'role',
+          'aktif',
+          'note',
+          'addedByUid',
+          'addedByUsername',
+          'updatedAt'
+        ])
+        && incoming().uid == existing().uid
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt
+        && incoming().addedByUid == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (!isPrimaryAdmin(userId) || (incoming().role == 'admin' && incoming().aktif == true));
+
+      allow delete: if isAdmin()
+        && isValidId(userId)
+        && !isPrimaryAdmin(userId);
+    }
+
+    // --- Collection: access_requests (Registration Approval Queue) ---
+    match /access_requests/{userId} {
+      allow get: if isValidAuthIdentity() && isValidId(userId) && (
+        userId == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isAdmin() || (isValidAuthIdentity() && existing().uid == request.auth.uid);
+
+      allow create: if isValidAuthIdentity()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidAccessRequest(incoming())
+        && incoming().uid == request.auth.uid
+        && request.auth.token.email.lower() == incoming().username + '@kasarisan.app'
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidAuthIdentity()
+        && isValidId(userId)
+        && isValidAccessRequest(incoming())
+        && incoming().uid == existing().uid
+        && incoming().username == existing().username
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note', 'updatedAt']))
+          || (
+            userId == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'pending'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberName', 'whatsapp', 'note', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: arisan_admin (Admin-Only Full Operational State) ---
+    match /arisan_admin/{docId} {
+      allow get: if isAdmin() && isValidId(docId) && docId == 'state';
+      allow list: if false;
+
+      allow create, update: if isAdmin()
+        && isValidId(docId)
+        && docId == 'state'
+        && isValidArisanAdminState(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // --- Collection: arisan_public (Member-Allowed Read-Only Directory, Kas & Host Schedule) ---
+    match /arisan_public/{docId} {
+      allow get: if isApprovedUser() && isValidId(docId) && docId == 'directory';
+      allow list: if false;
+
+      allow create, update: if isAdmin()
+        && isValidId(docId)
+        && docId == 'directory'
+        && isValidArisanPublicDirectory(incoming())
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // --- Collection: member_ledgers (Strict Self-Only Personal Mulang-Naro Data) ---
+    match /member_ledgers/{userId} {
+      allow get: if isApprovedUser() && isValidId(userId) && (
+        userId == request.auth.uid || isAdmin()
+      );
+
+      allow list: if isAdmin();
+
+      allow create, update: if isAdmin()
+        && isValidId(userId)
+        && isValidMemberLedger(incoming())
+        && incoming().uid == userId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // --- Collection: test/connection ---
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+  }
+}

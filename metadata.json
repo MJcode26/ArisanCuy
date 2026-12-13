@@ -1,0 +1,6 @@
+{
+  "name": "KasArisan — Pencatatan Arisan Mulang-Naro & Google Sheets",
+  "description": "Aplikasi pencatatan keuangan arisan metode mulang-naro (hutang-piutang) terintegrasi Google Sheets, pengingat WhatsApp otomatis, penguncian jatuh tempo, dan ekspor laporan PDF/JPG.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

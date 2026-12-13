@@ -1,0 +1,451 @@
+{
+  "entities": {
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "Penanda klaim Admin Utama pertama untuk sistem login username dan password agar klaim hanya dapat dilakukan satu kali.",
+      "type": "object",
+      "properties": {
+        "claimed": {
+          "type": "boolean",
+          "description": "Menandakan apakah admin utama sudah diklaim."
+        },
+        "adminUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID admin utama."
+        },
+        "adminUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username admin utama."
+        },
+        "claimedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu klaim admin utama (server timestamp)."
+        }
+      },
+      "required": ["claimed", "adminUid", "adminUsername", "claimedAt"]
+    },
+    "AllowedUser": {
+      "title": "AllowedUser",
+      "description": "Akun username dan password yang telah disetujui oleh admin untuk masuk ke aplikasi KasArisan beserta peran dan tautan anggota.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID pengguna."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username unik huruf kecil untuk login."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Nama lengkap atau label pengguna."
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "pattern": "^[0-9]*$",
+          "description": "Nomor WhatsApp anggota terformat digit (628xxx)."
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "ID dokumen anggota pada menu Anggota jika sudah tertaut."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Peran akses pengguna: admin atau member."
+        },
+        "aktif": {
+          "type": "boolean",
+          "description": "Menentukan apakah akun saat ini aktif."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Catatan singkat dari admin."
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin yang menambahkan atau menyetujui akun ini."
+        },
+        "addedByUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username admin yang menyetujui data."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir dokumen (server timestamp)."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "displayName",
+        "whatsapp",
+        "memberId",
+        "role",
+        "aktif",
+        "note",
+        "addedByUid",
+        "addedByUsername",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "Permintaan pendaftaran akun baru menggunakan username, password, nama lengkap, dan nomor WhatsApp yang menunggu persetujuan admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID pendaftar."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username pendaftar."
+        },
+        "memberName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100,
+          "description": "Nama lengkap anggota yang wajib diisi saat mendaftar."
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 20,
+          "pattern": "^[0-9]{9,20}$",
+          "description": "Nomor WhatsApp aktif pendaftar (format digit 628xxx)."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240,
+          "description": "Catatan singkat untuk admin."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "approved", "rejected"],
+          "description": "Status persetujuan pendaftaran."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pendaftaran awal (server timestamp)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "memberName",
+        "whatsapp",
+        "note",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ArisanAdminState": {
+      "title": "ArisanAdminState",
+      "description": "Status lengkap pencatatan arisan (konfigurasi, anggota, periode, undangan) khusus admin.",
+      "type": "object",
+      "properties": {
+        "config": {
+          "type": "object",
+          "description": "Pengaturan tarif dan nama grup arisan."
+        },
+        "members": {
+          "type": "array",
+          "description": "Daftar anggota arisan (maks 200)."
+        },
+        "periods": {
+          "type": "array",
+          "description": "Daftar periode bulanan arisan (maks 120)."
+        },
+        "activePeriodId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "ID periode aktif."
+        },
+        "invitation": {
+          "type": "object",
+          "description": "Data kop dan isi surat undangan."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin terakhir yang menyimpan perubahan."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        }
+      },
+      "required": [
+        "config",
+        "members",
+        "periods",
+        "activePeriodId",
+        "invitation",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "ArisanPublicDirectory": {
+      "title": "ArisanPublicDirectory",
+      "description": "Ringkasan baca-saja untuk anggota: jumlah anggota, nama & nomor HP anggota lain, uang kas, dan info tuan rumah setiap bulannya.",
+      "type": "object",
+      "properties": {
+        "namaGrup": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Nama grup arisan."
+        },
+        "totalMembers": {
+          "type": "number",
+          "description": "Jumlah seluruh anggota terdaftar."
+        },
+        "activeMembersCount": {
+          "type": "number",
+          "description": "Jumlah anggota aktif."
+        },
+        "members": {
+          "type": "array",
+          "description": "Daftar nama, nomor HP, urutan, dan status keanggotaan anggota lain."
+        },
+        "kasSummary": {
+          "type": "object",
+          "description": "Ringkasan uang kas grup dan tarif kas."
+        },
+        "periodsHostInfo": {
+          "type": "array",
+          "description": "Jadwal info tuan rumah setiap bulan."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin pembuat ringkasan."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan ringkasan (server timestamp)."
+        }
+      },
+      "required": [
+        "namaGrup",
+        "totalMembers",
+        "activeMembersCount",
+        "members",
+        "kasSummary",
+        "periodsHostInfo",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "MemberPersonalLedger": {
+      "title": "MemberPersonalLedger",
+      "description": "Data mulang-naro pribadi untuk satu akun anggota tertentu tanpa membuka data anggota lain.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID anggota pemilik data."
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username akun anggota pemilik data."
+        },
+        "memberId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 128,
+          "description": "ID anggota terkait."
+        },
+        "memberNama": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Nama anggota."
+        },
+        "whatsapp": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 20,
+          "description": "Nomor WhatsApp anggota."
+        },
+        "totalPiutangNaro": {
+          "type": "number",
+          "description": "Total piutang naro pribadi."
+        },
+        "totalHutangMulang": {
+          "type": "number",
+          "description": "Total kewajiban mulang pribadi."
+        },
+        "netBalance": {
+          "type": "number",
+          "description": "Selisih bersih mulang-naro pribadi."
+        },
+        "alreadyHosted": {
+          "type": "boolean",
+          "description": "Apakah anggota sudah pernah menjadi tuan rumah."
+        },
+        "hostedPeriodLabel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Label periode saat menjadi tuan rumah."
+        },
+        "personalPairs": {
+          "type": "array",
+          "description": "Daftar hutang-piutang mulang-naro yang melibatkan diri sendiri."
+        },
+        "periodHistory": {
+          "type": "array",
+          "description": "Riwayat setoran mulang-naro diri sendiri tiap bulan."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID admin pembuat snapshot pribadi."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir (server timestamp)."
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "memberId",
+        "memberNama",
+        "whatsapp",
+        "totalPiutangNaro",
+        "totalHutangMulang",
+        "netBalance",
+        "alreadyHosted",
+        "hostedPeriodLabel",
+        "personalPairs",
+        "periodHistory",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "TestConnection": {
+      "title": "TestConnection",
+      "description": "Dokumen uji konektivitas Firestore saat startup aplikasi.",
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Penanda koneksi berhasil."
+        }
+      },
+      "required": ["ok"]
+    }
+  },
+  "firestore": {
+    "/system_config/{docId}": {
+      "schema": {
+        "$ref": "#/entities/SystemBootstrap"
+      },
+      "description": "Status klaim Admin Utama pertama (/system_config/bootstrap)."
+    },
+    "/allowed_users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AllowedUser"
+      },
+      "description": "Daftar akun username yang disetujui admin beserta whatsapp dan tautan memberId."
+    },
+    "/access_requests/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AccessRequest"
+      },
+      "description": "Permintaan pendaftaran akun baru (username, nama lengkap, WhatsApp) yang menunggu persetujuan admin."
+    },
+    "/arisan_admin/{docId}": {
+      "schema": {
+        "$ref": "#/entities/ArisanAdminState"
+      },
+      "description": "Status penuh operasional arisan khusus admin (/arisan_admin/state)."
+    },
+    "/arisan_public/{docId}": {
+      "schema": {
+        "$ref": "#/entities/ArisanPublicDirectory"
+      },
+      "description": "Data ringkas baca-saja untuk anggota (/arisan_public/directory): daftar anggota, kas, dan info tuan rumah bulanan."
+    },
+    "/member_ledgers/{userId}": {
+      "schema": {
+        "$ref": "#/entities/MemberPersonalLedger"
+      },
+      "description": "Ringkasan mulang-naro pribadi per UID akun anggota."
+    },
+    "/test/connection": {
+      "schema": {
+        "$ref": "#/entities/TestConnection"
+      },
+      "description": "Dokumen tunggal untuk validasi koneksi Firestore saat inisialisasi."
+    }
+  }
+}
