@@ -120,6 +120,21 @@ export function formatDateTimeID(isoStr?: string): string {
   }).format(d);
 }
 
+/**
+ * Menentukan apakah batas waktu (jatuhTempo) suatu periode sudah terlewati.
+ * Periode yang masih aktif / belum melewati jatuhTempo tidak langsung masuk ke Uang Kas
+ * sampai waktu yang ditentukan terlewati.
+ */
+export function isPeriodDeadlinePassed(
+  jatuhTempo: string | undefined,
+  now: Date = new Date()
+): boolean {
+  if (!jatuhTempo) return false;
+  const dueMs = new Date(jatuhTempo).getTime();
+  if (Number.isNaN(dueMs)) return false;
+  return now.getTime() >= dueMs;
+}
+
 interface BilateralEntry {
   amount: number;
   originPeriodLabel: string;

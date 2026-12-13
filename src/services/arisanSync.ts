@@ -20,6 +20,7 @@ import {
   computeMulangNaroPairs,
   computePeriodRows,
   computePeriodSettlement,
+  isPeriodDeadlinePassed,
 } from '../data/initialArisan';
 import { db } from './googleAuth';
 import {
@@ -125,7 +126,8 @@ export function computeCanonicalAdminHash(snapshot: AdminArisanSnapshot): string
 export function populateSyncHashCache(
   snapshot: AdminArisanSnapshot,
   allowedUsers: AllowedUserRecord[],
-  syncCache: SyncHashCache
+  syncCache: SyncHashCache,
+  now: Date = new Date()
 ): void {
   const cleanMembers = sanitizeMembersForFirestore(snapshot.members);
   const cleanPeriods = sanitizePeriodsForFirestore(snapshot.periods);
@@ -141,7 +143,8 @@ export function populateSyncHashCache(
     snapshot.config,
     cleanMembers,
     cleanPeriods,
-    snapshot.activePeriodId
+    snapshot.activePeriodId,
+    now
   );
   syncCache.directoryHash = stableStringify(directoryPayload);
 
@@ -172,14 +175,18 @@ export function buildPublicDirectoryPayload(
   config: ArisanConfig,
   members: Member[],
   periods: ArisanPeriod[],
-  activePeriodId: string
+  activePeriodId: string,
+  now: Date = new Date()
 ): ArisanPublicDirectoryData {
   const sortedMembers = [...members].sort((a, b) => a.urutan - b.urutan);
   const memberMap = Object.fromEntries(sortedMembers.map((m) => [m.id, m.nama]));
   const sortedPeriods = [...periods].sort((a, b) => a.periodeKe - b.periodeKe);
+  const settledPeriods = sortedPeriods.filter((p) =>
+    isPeriodDeadlinePassed(p.jatuhTempo, now)
+  );
 
-  const monthlyKas: MonthlyKasSummary[] = sortedPeriods.map((p) => {
-    const rows = computePeriodRows(p, sortedPeriods, sortedMembers, config);
+  const monthlyKas: MonthlyKasSummary[] = settledPeriods.map((p) => {
+    const rows = computePeriodRows(p, sortedPeriods, sortedMembers, config, now);
     const settlement = computePeriodSettlement(rows, config);
     return {
       periodId: p.id,
@@ -371,7 +378,8 @@ export async function syncArisanDataToFirestore(
   adminUser: User,
   snapshot: AdminArisanSnapshot,
   allowedUsers: AllowedUserRecord[],
-  syncCache?: SyncHashCache
+  syncCache?: SyncHashCache,
+  now: Date = new Date()
 ): Promise<boolean> {
   if (!adminUser.uid || !adminUser.email) return false;
 
@@ -390,7 +398,8 @@ export async function syncArisanDataToFirestore(
     snapshot.config,
     cleanMembers,
     cleanPeriods,
-    snapshot.activePeriodId
+    snapshot.activePeriodId,
+    now
   );
   const nextDirectoryHash = stableStringify(directoryPayload);
 

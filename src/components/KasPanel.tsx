@@ -4,6 +4,7 @@ import {
   AlertCircle,
   ArrowDownCircle,
   ArrowUpCircle,
+  Clock,
   FileImage,
   PlusCircle,
   Search,
@@ -18,7 +19,7 @@ import {
   KasExpenseRecord,
   MonthlyKasSummary,
 } from '../types/arisan';
-import { formatRupiah } from '../data/initialArisan';
+import { formatDateTimeID, formatRupiah } from '../data/initialArisan';
 import {
   MAX_KAS_KETERANGAN_LENGTH,
   MIN_KAS_KETERANGAN_LENGTH,
@@ -30,6 +31,13 @@ import {
 } from '../services/kasService';
 import { formatFirestoreUserError, isQuotaExceededError } from '../services/accessControl';
 
+export interface PendingKasPeriodInfo {
+  id: string;
+  periodeKe: number;
+  bulanLabel: string;
+  jatuhTempo: string;
+}
+
 interface KasPanelProps {
   adminUser: User;
   adminDisplayName: string;
@@ -37,6 +45,7 @@ interface KasPanelProps {
   monthlyKas: MonthlyKasSummary[];
   cumulativeKasMasuk: number;
   expenses: KasExpenseRecord[];
+  pendingPeriods?: PendingKasPeriodInfo[];
   onRequestConfirm: (dialog: ConfirmDialogState) => void;
   onCloseConfirm: () => void;
   onToast: (msg: string) => void;
@@ -50,6 +59,7 @@ export const KasPanel: React.FC<KasPanelProps> = ({
   monthlyKas,
   cumulativeKasMasuk,
   expenses,
+  pendingPeriods = [],
   onRequestConfirm,
   onCloseConfirm,
   onToast,
@@ -222,7 +232,7 @@ export const KasPanel: React.FC<KasPanelProps> = ({
             {formatRupiah(cumulativeKasMasuk)}
           </div>
           <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
-            Dari {monthlyKas.length} periode arisan
+            Dari {monthlyKas.length} periode melewati batas waktu
           </div>
         </div>
 
@@ -250,6 +260,27 @@ export const KasPanel: React.FC<KasPanelProps> = ({
           </div>
         </div>
       </div>
+
+      {pendingPeriods.length > 0 && (
+        <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-5 py-4 text-xs text-amber-900">
+          <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+          <div className="space-y-1">
+            <div className="font-semibold">
+              Periode aktif / belum melewati batas waktu belum ditambahkan ke Uang Kas
+            </div>
+            <p className="text-amber-800">
+              Pemasukan uang kas baru akan otomatis masuk setelah melewati tanggal &amp; jam jatuh tempo yang ditentukan:
+            </p>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5 font-mono text-[11px] font-medium text-amber-900 tabular-nums">
+              {pendingPeriods.map((p) => (
+                <span key={p.id}>
+                  Bulan {p.periodeKe} ({p.bulanLabel}) · Batas {formatDateTimeID(p.jatuhTempo)}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Admin-Only Form: Catat Penggunaan Uang Kas */}
       <div className="rounded-xl border border-slate-200 bg-white p-6">
@@ -522,7 +553,7 @@ export const KasPanel: React.FC<KasPanelProps> = ({
             </h2>
             <p className="text-xs text-slate-500">
               Rekap pemasukan dari iuran kas anggota yang sudah lunas dan potongan kas
-              tuan rumah per periode.
+              tuan rumah untuk periode yang sudah melewati batas waktu jatuh tempo.
             </p>
           </div>
         </div>
@@ -539,25 +570,33 @@ export const KasPanel: React.FC<KasPanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {monthlyKas.map((item) => (
-                <tr key={item.periodId} className="hover:bg-slate-50/70">
-                  <td className="px-6 py-3.5 text-xs font-semibold text-slate-900">
-                    Bulan {item.periodeKe} — {item.bulanLabel}
-                  </td>
-                  <td className="px-4 py-3.5 text-xs text-slate-700">
-                    {item.tuanRumahNama}
-                  </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
-                    {formatRupiah(item.kasAnggotaPaid)}
-                  </td>
-                  <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
-                    {formatRupiah(item.kasTuanRumah)}
-                  </td>
-                  <td className="px-6 py-3.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                    +{formatRupiah(item.totalKasMasuk)}
+              {monthlyKas.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-6 py-8 text-center text-sm text-slate-500">
+                    Belum ada periode yang melewati batas waktu jatuh tempo untuk ditambahkan ke Uang Kas.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                monthlyKas.map((item) => (
+                  <tr key={item.periodId} className="hover:bg-slate-50/70">
+                    <td className="px-6 py-3.5 text-xs font-semibold text-slate-900">
+                      Bulan {item.periodeKe} — {item.bulanLabel}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-700">
+                      {item.tuanRumahNama}
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
+                      {formatRupiah(item.kasAnggotaPaid)}
+                    </td>
+                    <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
+                      {formatRupiah(item.kasTuanRumah)}
+                    </td>
+                    <td className="px-6 py-3.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                      +{formatRupiah(item.totalKasMasuk)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>

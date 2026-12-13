@@ -47,6 +47,7 @@ import {
   computePeriodRows,
   computePeriodSettlement,
   formatRupiah,
+  isPeriodDeadlinePassed,
 } from './data/initialArisan';
 import {
   authEmailToUsername,
@@ -231,6 +232,7 @@ export function KasArisanApp() {
   const syncCacheRef = useRef<SyncHashCache>(createEmptySyncHashCache());
   const lastLoadedCoreHashRef = useRef<string>('');
   const lastSeenAllowedHashRef = useRef<string>('');
+  const lastSyncedSettledKasKeyRef = useRef<string>('');
   const hasRemoteAdminDocRef = useRef<boolean>(false);
   const syncPausedByQuotaRef = useRef<boolean>(false);
   const [quotaExceededBanner, setQuotaExceededBanner] = useState(false);
@@ -252,6 +254,37 @@ export function KasArisanApp() {
     }, 15000);
     return () => clearInterval(timer);
   }, []);
+
+  const settledKasPeriodIdsKey = useMemo(
+    () =>
+      periods
+        .filter((p) => isPeriodDeadlinePassed(p.jatuhTempo, now))
+        .map((p) => p.id)
+        .sort()
+        .join(','),
+    [periods, now]
+  );
+
+  const settledKasPeriodIdSet = useMemo(
+    () => new Set(settledKasPeriodIdsKey ? settledKasPeriodIdsKey.split(',') : []),
+    [settledKasPeriodIdsKey]
+  );
+
+  const settledKasPeriods = useMemo(
+    () =>
+      [...periods]
+        .filter((p) => settledKasPeriodIdSet.has(p.id))
+        .sort((a, b) => a.periodeKe - b.periodeKe),
+    [periods, settledKasPeriodIdSet]
+  );
+
+  const pendingKasPeriods = useMemo(
+    () =>
+      [...periods]
+        .filter((p) => !settledKasPeriodIdSet.has(p.id))
+        .sort((a, b) => a.periodeKe - b.periodeKe),
+    [periods, settledKasPeriodIdSet]
+  );
 
   // Persist local arisan data (excluding any OAuth tokens)
   useEffect(() => {
@@ -339,6 +372,7 @@ export function KasArisanApp() {
       syncCacheRef.current = createEmptySyncHashCache();
       lastLoadedCoreHashRef.current = '';
       lastSeenAllowedHashRef.current = '';
+      lastSyncedSettledKasKeyRef.current = '';
       hasRemoteAdminDocRef.current = false;
       return;
     }
@@ -438,7 +472,8 @@ export function KasArisanApp() {
     // On initial load when remote state already exists, record baseline hashes without triggering a write storm
     if (hasRemoteAdminDocRef.current && lastSeenAllowedHashRef.current === '') {
       lastSeenAllowedHashRef.current = allowHash;
-      populateSyncHashCache(snapshot, allowedUsers, syncCacheRef.current);
+      lastSyncedSettledKasKeyRef.current = settledKasPeriodIdsKey;
+      populateSyncHashCache(snapshot, allowedUsers, syncCacheRef.current, new Date());
       if (manualSyncTrigger === 0) {
         return;
       }
@@ -448,9 +483,18 @@ export function KasArisanApp() {
     const allowChanged =
       lastSeenAllowedHashRef.current !== '' &&
       allowHash !== lastSeenAllowedHashRef.current;
+    const settledKasChanged =
+      lastSyncedSettledKasKeyRef.current !== '' &&
+      settledKasPeriodIdsKey !== lastSyncedSettledKasKeyRef.current;
     const needsInitialSeed = !hasRemoteAdminDocRef.current;
 
-    if (!needsInitialSeed && !coreChanged && !allowChanged && manualSyncTrigger === 0) {
+    if (
+      !needsInitialSeed &&
+      !coreChanged &&
+      !allowChanged &&
+      !settledKasChanged &&
+      manualSyncTrigger === 0
+    ) {
       return;
     }
 
@@ -459,12 +503,14 @@ export function KasArisanApp() {
         user,
         snapshot,
         allowedUsers,
-        syncCacheRef.current
+        syncCacheRef.current,
+        new Date()
       )
         .then(() => {
           hasRemoteAdminDocRef.current = true;
           lastLoadedCoreHashRef.current = coreHash;
           lastSeenAllowedHashRef.current = allowHash;
+          lastSyncedSettledKasKeyRef.current = settledKasPeriodIdsKey;
           setQuotaExceededBanner(false);
         })
         .catch((err) => {
@@ -485,6 +531,7 @@ export function KasArisanApp() {
     activePeriodId,
     invitationData,
     allowedUsers,
+    settledKasPeriodIdsKey,
     manualSyncTrigger,
   ]);
 
@@ -573,29 +620,27 @@ export function KasArisanApp() {
   }, [periods, members, config, now]);
 
   const cumulativeKas = useMemo(() => {
-    return Object.values(allRowsByPeriod).reduce(
-      (total, pRows) => total + computePeriodSettlement(pRows, config).totalKasMasukPeriode,
-      0
-    );
-  }, [allRowsByPeriod, config]);
+    return settledKasPeriods.reduce((total, p) => {
+      const pRows = allRowsByPeriod[p.id] || [];
+      return total + computePeriodSettlement(pRows, config).totalKasMasukPeriode;
+    }, 0);
+  }, [settledKasPeriods, allRowsByPeriod, config]);
 
   const monthlyKasList = useMemo<MonthlyKasSummary[]>(() => {
-    return [...periods]
-      .sort((a, b) => a.periodeKe - b.periodeKe)
-      .map((p) => {
-        const pRows = allRowsByPeriod[p.id] || [];
-        const pSettlement = computePeriodSettlement(pRows, config);
-        return {
-          periodId: p.id,
-          periodeKe: p.periodeKe,
-          bulanLabel: p.bulanLabel,
-          tuanRumahNama: memberMap[p.tuanRumahId] || 'Tuan Rumah',
-          kasAnggotaPaid: pSettlement.kasAnggotaPaid,
-          kasTuanRumah: pSettlement.kasTuanRumah,
-          totalKasMasuk: pSettlement.totalKasMasukPeriode,
-        };
-      });
-  }, [periods, allRowsByPeriod, config, memberMap]);
+    return settledKasPeriods.map((p) => {
+      const pRows = allRowsByPeriod[p.id] || [];
+      const pSettlement = computePeriodSettlement(pRows, config);
+      return {
+        periodId: p.id,
+        periodeKe: p.periodeKe,
+        bulanLabel: p.bulanLabel,
+        tuanRumahNama: memberMap[p.tuanRumahId] || 'Tuan Rumah',
+        kasAnggotaPaid: pSettlement.kasAnggotaPaid,
+        kasTuanRumah: pSettlement.kasTuanRumah,
+        totalKasMasuk: pSettlement.totalKasMasukPeriode,
+      };
+    });
+  }, [settledKasPeriods, allRowsByPeriod, config, memberMap]);
 
   const totalKasKeluar = useMemo(
     () => kasExpenses.reduce((sum, item) => sum + item.nominal, 0),
@@ -1791,6 +1836,7 @@ export function KasArisanApp() {
               monthlyKas={monthlyKasList}
               cumulativeKasMasuk={cumulativeKas}
               expenses={kasExpenses}
+              pendingPeriods={pendingKasPeriods}
               onRequestConfirm={(dialog) => setConfirmDialog(dialog)}
               onCloseConfirm={() => setConfirmDialog(null)}
               onToast={showToast}

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownCircle,
   ArrowRightLeft,
@@ -19,7 +19,11 @@ import {
   KasExpenseRecord,
   MemberPersonalLedgerData,
 } from '../types/arisan';
-import { formatDateTimeID, formatRupiah } from '../data/initialArisan';
+import {
+  formatDateTimeID,
+  formatRupiah,
+  isPeriodDeadlinePassed,
+} from '../data/initialArisan';
 import { formatDateYMD } from '../services/kasService';
 
 export type MemberPortalTab = 'kas' | 'members' | 'mulang_naro' | 'hosts';
@@ -42,11 +46,47 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
   const [searchMember, setSearchMember] = useState('');
   const [searchExpense, setSearchExpense] = useState('');
   const [previewNota, setPreviewNota] = useState<KasExpenseRecord | null>(null);
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   const totalKasKeluar = useMemo(
     () => kasExpenses.reduce((sum, item) => sum + item.nominal, 0),
     [kasExpenses]
   );
+
+  const hostInfoById = useMemo(() => {
+    const map = new Map<string, ArisanPublicDirectoryData['periodsHostInfo'][number]>();
+    for (const h of directory?.periodsHostInfo || []) {
+      map.set(h.id, h);
+    }
+    return map;
+  }, [directory?.periodsHostInfo]);
+
+  const settledMonthlyKas = useMemo(() => {
+    const list = directory?.kasSummary?.monthlyKas || [];
+    if (hostInfoById.size === 0) return list;
+    return list.filter((item) => {
+      const host = hostInfoById.get(item.periodId);
+      if (!host) return true;
+      return isPeriodDeadlinePassed(host.jatuhTempo, now);
+    });
+  }, [directory?.kasSummary?.monthlyKas, hostInfoById, now]);
+
+  const settledCumulativeKas = useMemo(() => {
+    if (!directory?.kasSummary) return 0;
+    if (hostInfoById.size === 0) return directory.kasSummary.cumulativeKas;
+    return settledMonthlyKas.reduce((sum, item) => sum + item.totalKasMasuk, 0);
+  }, [directory?.kasSummary, hostInfoById, settledMonthlyKas]);
+
+  const pendingHostPeriods = useMemo(() => {
+    return (directory?.periodsHostInfo || [])
+      .filter((h) => !isPeriodDeadlinePassed(h.jatuhTempo, now))
+      .sort((a, b) => a.periodeKe - b.periodeKe);
+  }, [directory?.periodsHostInfo, now]);
 
   const filteredExpenses = useMemo(() => {
     const q = searchExpense.trim().toLowerCase();
@@ -98,7 +138,7 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
                 Sisa Saldo Uang Kas Saat Ini
               </div>
               <div className="mt-2 font-mono text-2xl font-bold text-emerald-700 tabular-nums">
-                {formatRupiah(directory.kasSummary.cumulativeKas - totalKasKeluar)}
+                {formatRupiah(settledCumulativeKas - totalKasKeluar)}
               </div>
               <div className="mt-1 text-xs text-slate-500">
                 Total pemasukan dikurangi pengeluaran
@@ -110,7 +150,7 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
                 Total Pemasukan Kas
               </div>
               <div className="mt-2 font-mono text-2xl font-bold text-slate-900 tabular-nums">
-                {formatRupiah(directory.kasSummary.cumulativeKas)}
+                {formatRupiah(settledCumulativeKas)}
               </div>
               <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
                 Anggota {formatRupiah(directory.kasSummary.kasAnggota)} · Host{' '}
@@ -131,12 +171,38 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
             </div>
           </div>
 
+          {pendingHostPeriods.length > 0 && (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50/70 px-5 py-4 text-xs text-amber-900">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+              <div className="space-y-1">
+                <div className="font-semibold">
+                  Periode aktif / belum melewati batas waktu belum ditambahkan ke Uang Kas
+                </div>
+                <p className="text-amber-800">
+                  Pemasukan uang kas periode berjalan baru akan masuk setelah melewati tanggal &amp; jam jatuh tempo:
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 pt-0.5 font-mono text-[11px] font-medium text-amber-900 tabular-nums">
+                  {pendingHostPeriods.map((p) => (
+                    <span key={p.id}>
+                      Bulan {p.periodeKe} ({p.bulanLabel}) · Batas {formatDateTimeID(p.jatuhTempo)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="rounded-xl border border-slate-200 bg-white">
             <div className="flex items-center gap-2 border-b border-slate-200 px-6 py-4">
               <ArrowDownCircle className="h-4 w-4 text-emerald-700" />
-              <h2 className="font-display text-base font-bold text-slate-900">
-                Riwayat Pemasukan Uang Kas Setiap Bulan
-              </h2>
+              <div>
+                <h2 className="font-display text-base font-bold text-slate-900">
+                  Riwayat Pemasukan Uang Kas Setiap Bulan ({settledMonthlyKas.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Menampilkan pemasukan kas dari periode yang sudah melewati batas waktu jatuh tempo.
+                </p>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -151,25 +217,33 @@ export const MemberPortalPanel: React.FC<MemberPortalPanelProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {directory.kasSummary.monthlyKas.map((item) => (
-                    <tr key={item.periodId} className="hover:bg-slate-50/70">
-                      <td className="px-6 py-3.5 text-xs font-semibold text-slate-900">
-                        Bulan {item.periodeKe} — {item.bulanLabel}
-                      </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-700">
-                        {item.tuanRumahNama}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
-                        {formatRupiah(item.kasAnggotaPaid)}
-                      </td>
-                      <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
-                        {formatRupiah(item.kasTuanRumah)}
-                      </td>
-                      <td className="px-6 py-3.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
-                        +{formatRupiah(item.totalKasMasuk)}
+                  {settledMonthlyKas.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-6 py-8 text-center text-sm text-slate-500">
+                        Belum ada periode yang melewati batas waktu jatuh tempo untuk ditambahkan ke Uang Kas.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    settledMonthlyKas.map((item) => (
+                      <tr key={item.periodId} className="hover:bg-slate-50/70">
+                        <td className="px-6 py-3.5 text-xs font-semibold text-slate-900">
+                          Bulan {item.periodeKe} — {item.bulanLabel}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs text-slate-700">
+                          {item.tuanRumahNama}
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
+                          {formatRupiah(item.kasAnggotaPaid)}
+                        </td>
+                        <td className="px-4 py-3.5 text-right font-mono text-xs text-slate-700 tabular-nums">
+                          {formatRupiah(item.kasTuanRumah)}
+                        </td>
+                        <td className="px-6 py-3.5 text-right font-mono text-xs font-bold text-emerald-700 tabular-nums">
+                          +{formatRupiah(item.totalKasMasuk)}
+                        </td>
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
