@@ -7,7 +7,6 @@ import {
   Download,
   Edit3,
   ExternalLink,
-  FileSpreadsheet,
   FileText,
   Home,
   LayoutGrid,
@@ -48,18 +47,12 @@ import {
   formatRupiah,
 } from './data/initialArisan';
 import {
-  SheetsAuthAccount,
   authEmailToUsername,
-  connectGoogleSheetsAccount,
-  consumeSheetsRedirectResult,
   createMemberAuthAccountAsAdmin,
-  disconnectGoogleSheetsAccount,
   formatFirebaseAuthError,
-  getAccessToken,
   logout,
   signInWithUsernamePassword,
   subscribeAuthSession,
-  subscribeSheetsAuthSession,
 } from './services/googleAuth';
 import {
   AccessRequestRecord,
@@ -89,19 +82,11 @@ import {
   subscribePublicDirectory,
   syncArisanDataToFirestore,
 } from './services/arisanSync';
-import {
-  SheetTabInfo,
-  createArisanSpreadsheet,
-  fetchSpreadsheetMetadata,
-  readSheetValues,
-  syncPeriodToSpreadsheet,
-} from './services/googleSheets';
 import { ConfirmModal } from './components/ConfirmModal';
 import { LedgerTable } from './components/LedgerTable';
 import { MulangNaroMatrix } from './components/MulangNaroMatrix';
 import { WhatsAppCenter } from './components/WhatsAppCenter';
 import { ReportPreviewPanel } from './components/ReportPreviewModal';
-import { GoogleSheetsPanel } from './components/GoogleSheetsPanel';
 import { InvitationLetterPanel } from './components/InvitationLetterPanel';
 import { MembersCrudPanel } from './components/MembersCrudPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -118,7 +103,6 @@ type ActiveTab =
   | 'whatsapp'
   | 'invitation'
   | 'report'
-  | 'sheets'
   | 'admin';
 
 const STORAGE_KEY = 'kasarisan_state_v3';
@@ -221,11 +205,9 @@ export function KasArisanApp() {
   const [newPeriodDue, setNewPeriodDue] = useState('2026-12-28T23:59');
   const [newPeriodHostId, setNewPeriodHostId] = useState(members[4]?.id || members[0]?.id || '');
 
-  // Auth, Login Wall, Admin Allowlist, Member Portal & Sheets state
+  // Auth, Login Wall, Admin Allowlist & Member Portal state
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
-  const [sheetsAccount, setSheetsAccount] = useState<SheetsAuthAccount | null>(null);
-  const [needsAuth, setNeedsAuth] = useState(true);
   const [accessState, setAccessState] = useState<UserAccessState>({
     status: 'checking',
     role: null,
@@ -250,10 +232,6 @@ export function KasArisanApp() {
   const [firestoreError, setFirestoreError] = useState<Error | null>(null);
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [availableTabs, setAvailableTabs] = useState<SheetTabInfo[]>([]);
-  const [liveSheetPreview, setLiveSheetPreview] = useState<string[][]>([]);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   // Confirmation dialog state
@@ -286,7 +264,7 @@ export function KasArisanApp() {
     }
   }, [config, members, periods, activePeriodId, syncState, invitationData]);
 
-  // Initialize Username+Password Auth session listener + isolated Sheets OAuth listener
+  // Initialize Username+Password Auth session listener
   useEffect(() => {
     const unsubPrimary = subscribeAuthSession((authedUser) => {
       setUser(authedUser);
@@ -310,26 +288,8 @@ export function KasArisanApp() {
       }
     });
 
-    let active = true;
-    void consumeSheetsRedirectResult().then((res) => {
-      if (!active) return;
-      if (res.error) {
-        setSyncError(res.error);
-      } else if (res.account) {
-        setSheetsAccount(res.account);
-        setNeedsAuth(!res.accessToken);
-      }
-    });
-
-    const unsubSheets = subscribeSheetsAuthSession((account, hasSheetsToken) => {
-      setSheetsAccount(account);
-      setNeedsAuth(!hasSheetsToken);
-    });
-
     return () => {
-      active = false;
       unsubPrimary();
-      unsubSheets();
     };
   }, []);
 
@@ -609,7 +569,7 @@ export function KasArisanApp() {
   // Period KPI totals
   const paidCount = activeRows.filter((r) => r.paid).length;
 
-  // Auth & Isolated Google Sheets handlers
+  // Auth handlers
   const handleUsernameLogin = async (username: string, password: string) => {
     setIsLoggingIn(true);
     setAuthError(null);
@@ -658,31 +618,6 @@ export function KasArisanApp() {
     setAuthError(null);
     setActiveTab('ledger');
     showToast('Sesi akun telah ditutup.');
-  };
-
-  const handleConnectSheets = async () => {
-    setIsLoggingIn(true);
-    setSyncError(null);
-    try {
-      const res = await connectGoogleSheetsAccount();
-      if (res.redirected) return;
-      if (res.account) {
-        setSheetsAccount(res.account);
-        setNeedsAuth(!res.accessToken);
-        showToast(`Google Sheets terhubung ke ${res.account.email}`);
-      }
-    } catch (err) {
-      setSyncError(formatFirebaseAuthError(err));
-    } finally {
-      setIsLoggingIn(false);
-    }
-  };
-
-  const handleDisconnectSheets = async () => {
-    await disconnectGoogleSheetsAccount();
-    setSheetsAccount(null);
-    setNeedsAuth(true);
-    showToast('Koneksi Google Sheets diputuskan.');
   };
 
   // Ledger mutations
@@ -937,223 +872,6 @@ export function KasArisanApp() {
     });
   };
 
-  // Google Sheets Operations (ALWAYS gated by ConfirmModal per workspace-integration skill!)
-  const ensureTokenOrPromptLogin = async (): Promise<string | null> => {
-    const token = await getAccessToken();
-    if (!token) {
-      setNeedsAuth(true);
-      setSyncError(
-        'Silakan hubungkan akun Google Sheets terlebih dahulu pada tab Google Sheets.'
-      );
-      return null;
-    }
-    return token;
-  };
-
-  const handleRefreshSheetPreview = async (
-    targetId = syncState.spreadsheetId,
-    targetTab = syncState.sheetTabName
-  ) => {
-    if (!targetId) return;
-    const token = await ensureTokenOrPromptLogin();
-    if (!token) return;
-    setIsSyncing(true);
-    setSyncError(null);
-    try {
-      const meta = await fetchSpreadsheetMetadata(targetId, token);
-      setAvailableTabs(meta.sheets);
-      const tabToRead =
-        meta.sheets.find((s) => s.title === targetTab)?.title || meta.sheets[0]?.title;
-      if (tabToRead) {
-        const values = await readSheetValues(targetId, tabToRead, token);
-        setLiveSheetPreview(values);
-        setSyncState((prev) => ({
-          ...prev,
-          spreadsheetId: meta.spreadsheetId,
-          spreadsheetTitle: meta.title,
-          spreadsheetUrl: meta.spreadsheetUrl,
-          sheetTabName: tabToRead,
-        }));
-      }
-    } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Gagal membaca Google Sheets.');
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleRequestCreateSheet = () => {
-    setConfirmDialog({
-      open: true,
-      title: 'Buat Google Sheets Arisan Baru?',
-      description:
-        'Aplikasi akan membuat file Google Spreadsheet baru di akun Google Anda dengan data keuangan arisan saat ini.',
-      details: [
-        `Nama file: ${config.namaGrup} — Pencatatan Arisan Mulang-Naro`,
-        `Tab 1: Laporan ${activePeriod.bulanLabel} (${activeRows.length} penyetor + potongan kas/admin tuan rumah)`,
-        'Tab 2: Matriks Mulang-Naro (Saldo hutang-piutang antar anggota)',
-        'Tab 3: Riwayat Periode & Kas Kumulatif',
-      ],
-      confirmLabel: 'Buat Google Sheets',
-      variant: 'primary',
-      onConfirm: async () => {
-        const token = await ensureTokenOrPromptLogin();
-        if (!token) {
-          setConfirmDialog(null);
-          return;
-        }
-        setIsSyncing(true);
-        setSyncError(null);
-        try {
-          const meta = await createArisanSpreadsheet({
-            accessToken: token,
-            config,
-            activePeriod,
-            activeRows,
-            hostName: activeHostName,
-            pairs,
-            balances,
-            allPeriods: periods,
-            allRowsByPeriod,
-            memberMap,
-          });
-          setAvailableTabs(meta.sheets);
-          const firstTab = meta.sheets[0]?.title || null;
-          setSyncState({
-            spreadsheetId: meta.spreadsheetId,
-            spreadsheetTitle: meta.title,
-            spreadsheetUrl: meta.spreadsheetUrl,
-            sheetTabName: firstTab,
-            lastSyncedAt: new Date().toISOString(),
-          });
-          if (firstTab) {
-            const values = await readSheetValues(meta.spreadsheetId, firstTab, token);
-            setLiveSheetPreview(values);
-          }
-          showToast('Google Sheets arisan berhasil dibuat dan disinkronkan.');
-        } catch (err) {
-          setSyncError(
-            err instanceof Error ? err.message : 'Gagal membuat Google Sheets.'
-          );
-        } finally {
-          setIsSyncing(false);
-          setConfirmDialog(null);
-        }
-      },
-    });
-  };
-
-  const handleRequestLinkSheet = (spreadsheetId: string) => {
-    setConfirmDialog({
-      open: true,
-      title: 'Hubungkan Google Sheets yang Sudah Ada?',
-      description:
-        'Aplikasi akan membaca struktur tab spreadsheet tujuan agar siap disinkronkan dengan data arisan.',
-      details: [`ID Spreadsheet: ${spreadsheetId}`],
-      confirmLabel: 'Hubungkan Spreadsheet',
-      variant: 'primary',
-      onConfirm: async () => {
-        const token = await ensureTokenOrPromptLogin();
-        if (!token) {
-          setConfirmDialog(null);
-          return;
-        }
-        setIsSyncing(true);
-        setSyncError(null);
-        try {
-          const meta = await fetchSpreadsheetMetadata(spreadsheetId, token);
-          setAvailableTabs(meta.sheets);
-          const firstTab = meta.sheets[0]?.title || null;
-          setSyncState({
-            spreadsheetId: meta.spreadsheetId,
-            spreadsheetTitle: meta.title,
-            spreadsheetUrl: meta.spreadsheetUrl,
-            sheetTabName: firstTab,
-            lastSyncedAt: null,
-          });
-          if (firstTab) {
-            const values = await readSheetValues(meta.spreadsheetId, firstTab, token);
-            setLiveSheetPreview(values);
-          }
-          showToast(`Terhubung ke "${meta.title}"`);
-        } catch (err) {
-          setSyncError(
-            err instanceof Error
-              ? err.message
-              : 'Gagal membuka spreadsheet. Pastikan URL/ID benar dan Anda memiliki akses edit.'
-          );
-        } finally {
-          setIsSyncing(false);
-          setConfirmDialog(null);
-        }
-      },
-    });
-  };
-
-  const handleRequestSyncSheet = (targetTab?: string) => {
-    if (!syncState.spreadsheetId) {
-      setActiveTab('sheets');
-      showToast('Pilih Buat atau Hubungkan Google Sheets terlebih dahulu.');
-      return;
-    }
-    const tabLabel = targetTab || `Laporan ${activePeriod.bulanLabel}`;
-    setConfirmDialog({
-      open: true,
-      title: 'Perbarui & Sinkronkan Data ke Google Sheets?',
-      description: `Operasi ini akan menulis ulang data periode ${activePeriod.bulanLabel}, Matriks Mulang-Naro, dan Riwayat Periode ke dalam Google Spreadsheet Anda.`,
-      details: [
-        `Spreadsheet: ${syncState.spreadsheetTitle || syncState.spreadsheetId}`,
-        `Tab Target: ${tabLabel} (${activeRows.length} baris anggota penyetor)`,
-        `Tuan Rumah: ${activeHostName} (tidak masuk daftar setoran; dipotong Kas ${formatRupiah(config.kasTuanRumah)} + Admin ${formatRupiah(config.biayaAdminTuanRumah)})`,
-      ],
-      confirmLabel: 'Konfirmasi & Sinkronkan',
-      variant: 'primary',
-      onConfirm: async () => {
-        const token = await ensureTokenOrPromptLogin();
-        if (!token || !syncState.spreadsheetId) {
-          setConfirmDialog(null);
-          return;
-        }
-        setIsSyncing(true);
-        setSyncError(null);
-        try {
-          const { metadata, usedTabTitle } = await syncPeriodToSpreadsheet({
-            spreadsheetId: syncState.spreadsheetId,
-            targetTabTitle: targetTab,
-            accessToken: token,
-            config,
-            activePeriod,
-            activeRows,
-            hostName: activeHostName,
-            pairs,
-            balances,
-            allPeriods: periods,
-            allRowsByPeriod,
-            memberMap,
-          });
-          setAvailableTabs(metadata.sheets);
-          const values = await readSheetValues(metadata.spreadsheetId, usedTabTitle, token);
-          setLiveSheetPreview(values);
-          setSyncState({
-            spreadsheetId: metadata.spreadsheetId,
-            spreadsheetTitle: metadata.title,
-            spreadsheetUrl: metadata.spreadsheetUrl,
-            sheetTabName: usedTabTitle,
-            lastSyncedAt: new Date().toISOString(),
-          });
-          showToast(`Data berhasil disinkronkan ke tab "${usedTabTitle}".`);
-        } catch (err) {
-          setSyncError(
-            err instanceof Error ? err.message : 'Gagal menyinkronkan ke Google Sheets.'
-          );
-        } finally {
-          setIsSyncing(false);
-          setConfirmDialog(null);
-        }
-      },
-    });
-  };
-
   const handleResetDemo = () => {
     if (!isAdmin) return;
     setConfirmDialog({
@@ -1231,8 +949,6 @@ export function KasArisanApp() {
           sheetTabName: null,
           lastSyncedAt: null,
         });
-        setAvailableTabs([]);
-        setLiveSheetPreview([]);
         setInvitationData((prev) => ({
           ...prev,
           nomorUrut: 1,
@@ -1528,7 +1244,6 @@ export function KasArisanApp() {
     { id: 'whatsapp', label: 'Pengingat WhatsApp', icon: <MessageCircle className="h-4 w-4" /> },
     { id: 'invitation', label: 'Surat Undangan', icon: <Mail className="h-4 w-4" /> },
     { id: 'report', label: 'Rekap PDF & JPG', icon: <FileText className="h-4 w-4" /> },
-    { id: 'sheets', label: 'Google Sheets', icon: <FileSpreadsheet className="h-4 w-4" /> },
     {
       id: 'admin',
       label: 'Admin Akses',
@@ -1795,23 +1510,6 @@ export function KasArisanApp() {
 
           <div className="flex shrink-0 items-center gap-2.5">
             <PWAInstallButton />
-            {!isMemberOnly && !needsAuth && sheetsAccount && (
-              <button
-                type="button"
-                disabled={isSyncing}
-                onClick={() =>
-                  syncState.spreadsheetId
-                    ? handleRequestSyncSheet()
-                    : handleRequestCreateSheet()
-                }
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-emerald-700 px-4 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span>
-                  {syncState.spreadsheetId ? 'Sinkronkan Sheets' : 'Buat Google Sheets'}
-                </span>
-              </button>
-            )}
           </div>
         </header>
 
@@ -2087,26 +1785,6 @@ export function KasArisanApp() {
               onCreatePeriod={() => setShowNewPeriodModal(true)}
               onUpdatePeriod={handleUpdatePeriod}
               onDeletePeriod={handleDeletePeriod}
-            />
-          )}
-
-          {activeTab === 'sheets' && (
-            <GoogleSheetsPanel
-              sheetsAccount={sheetsAccount}
-              needsAuth={needsAuth}
-              isLoggingIn={isLoggingIn}
-              isSyncing={isSyncing}
-              syncError={syncError}
-              syncState={syncState}
-              availableTabs={availableTabs}
-              liveSheetPreview={liveSheetPreview}
-              periodLabel={activePeriod.bulanLabel}
-              onLogin={handleConnectSheets}
-              onLogout={handleDisconnectSheets}
-              onRequestCreateSheet={handleRequestCreateSheet}
-              onRequestLinkSheet={handleRequestLinkSheet}
-              onRequestSyncSheet={handleRequestSyncSheet}
-              onRefreshPreview={() => handleRefreshSheetPreview()}
             />
           )}
 
@@ -2421,7 +2099,7 @@ export function KasArisanApp() {
                   className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
                 />
                 <p className="mt-1.5 text-xs text-slate-500">
-                  Nama ini tampil pada judul aplikasi, pesan pengingat WhatsApp, rekap PDF/JPG, dan file Google Sheets.
+                  Nama ini tampil pada judul aplikasi, pesan pengingat WhatsApp, dan rekap PDF/JPG.
                 </p>
               </div>
 
@@ -2489,10 +2167,10 @@ export function KasArisanApp() {
         </div>
       )}
 
-      {/* Confirmation Dialog for Sheets Writes, Admin Actions & Member Deletion */}
+      {/* Confirmation Dialog for Admin Actions & Member Deletion */}
       <ConfirmModal
         dialog={confirmDialog}
-        isLoading={isSyncing}
+        isLoading={false}
         onClose={() => setConfirmDialog(null)}
       />
     </div>

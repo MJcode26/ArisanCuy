@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { ensureSchema, getSql, SqlClient } from './_db.ts';
+import { ensureSchema, getSql, type SqlClient } from './_db.ts';
 
 export const MIN_USERNAME_LENGTH = 3;
 export const MAX_USERNAME_LENGTH = 32;

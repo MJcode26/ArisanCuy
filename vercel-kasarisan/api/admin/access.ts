@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import {
-  DbUserRow,
+  type DbUserRow,
   MAX_DISPLAY_NAME_LENGTH,
   MAX_NOTE_LENGTH,
   clampString,
