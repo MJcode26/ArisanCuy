@@ -15,6 +15,7 @@ export interface DirtyDozenCase {
     | 'arisan_public'
     | 'member_ledgers'
     | 'kas_expenses'
+    | 'activity_logs'
     | 'test';
   operation: 'get' | 'list' | 'create' | 'update' | 'delete';
   actor: 'unauthenticated' | 'member' | 'otherUser' | 'admin';
@@ -250,5 +251,43 @@ export const DIRTY_DOZEN_CASES: DirtyDozenCase[] = [
     docId: 'exp_001',
     expected: 'PERMISSION_DENIED',
     mitigatingRule: 'kas_expenses allow delete restricted strictly to isAdmin()',
+  },
+  {
+    id: 'DD-16-member-list-activity-logs',
+    collection: 'activity_logs',
+    operation: 'list',
+    actor: 'member',
+    docId: '',
+    expected: 'PERMISSION_DENIED',
+    mitigatingRule: 'activity_logs allow get and list restricted strictly to isAdmin()',
+  },
+  {
+    id: 'DD-17-member-create-edit-activity-log',
+    collection: 'activity_logs',
+    operation: 'create',
+    actor: 'member',
+    docId: 'log_001',
+    payload: {
+      id: 'log_001',
+      action: 'edit',
+      targetType: 'setoran',
+      summary: 'Spoofed edit log by member',
+      actorUid: 'memberUid',
+      actorUsername: 'ratna',
+      actorName: 'Ratna Dewi',
+      actorRole: 'admin',
+      createdAt: 'REQUEST_TIME',
+    },
+    expected: 'PERMISSION_DENIED',
+    mitigatingRule: 'Non-admin approved users may only create login logs matching their own allowed_users role',
+  },
+  {
+    id: 'DD-18-admin-delete-activity-log',
+    collection: 'activity_logs',
+    operation: 'delete',
+    actor: 'admin',
+    docId: 'log_001',
+    expected: 'PERMISSION_DENIED',
+    mitigatingRule: 'activity_logs allow update, delete: if false enforces immutable audit logs',
   },
 ];

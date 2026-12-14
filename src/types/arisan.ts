@@ -222,3 +222,17 @@ export interface KasExpenseRecord {
   updatedAt?: string;
 }
 
+export type ActivityLogAction = 'login' | 'create' | 'edit' | 'delete';
+
+export interface ActivityLogRecord {
+  id: string;
+  action: ActivityLogAction;
+  targetType: string;
+  summary: string;
+  actorUid: string;
+  actorUsername: string;
+  actorName: string;
+  actorRole: 'admin' | 'member';
+  createdAt?: string;
+}
+

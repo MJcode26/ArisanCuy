@@ -477,6 +477,79 @@
         "updatedAt"
       ]
     },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Catatan audit log untuk riwayat login akun dan aktivitas tambah, ubah/edit, serta hapus data pada aplikasi KasArisan (hanya dapat dibaca oleh Admin dan tidak dapat diubah/dihapus).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik dokumen log aktivitas."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["login", "create", "edit", "delete"],
+          "description": "Jenis aktivitas: login, create, edit, atau delete."
+        },
+        "targetType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[a-z_]+$",
+          "description": "Kategori objek aktivitas (auth, setoran, anggota, periode, kas, akses, pengaturan, undangan)."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 300,
+          "description": "Ringkasan keterangan aktivitas yang dilakukan."
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID pelaku aktivitas."
+        },
+        "actorUsername": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9][a-z0-9._\\-]{2,31}$",
+          "description": "Username akun pelaku aktivitas."
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 100,
+          "description": "Nama tampilan pelaku aktivitas."
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "member"],
+          "description": "Peran akun pelaku saat aktivitas berlangsung."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu tercatat aktivitas (server timestamp)."
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "targetType",
+        "summary",
+        "actorUid",
+        "actorUsername",
+        "actorName",
+        "actorRole",
+        "createdAt"
+      ]
+    },
     "TestConnection": {
       "title": "TestConnection",
       "description": "Dokumen uji konektivitas Firestore saat startup aplikasi.",
@@ -532,6 +605,12 @@
         "$ref": "#/entities/KasExpense"
       },
       "description": "Riwayat penggunaan / pengeluaran uang kas arisan beserta keterangan wajib dan nota opsional."
+    },
+    "/activity_logs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/ActivityLog"
+      },
+      "description": "Audit log login pengguna serta aktivitas tambah, ubah/edit, dan hapus data."
     },
     "/test/connection": {
       "schema": {

@@ -30,6 +30,7 @@ import {
   getTodayYMD,
 } from '../services/kasService';
 import { formatFirestoreUserError, isQuotaExceededError } from '../services/accessControl';
+import { safeRecordActivityLog } from '../services/activityLog';
 
 export interface PendingKasPeriodInfo {
   id: string;
@@ -154,6 +155,17 @@ export const KasPanel: React.FC<KasPanelProps> = ({
         notaDataUrl,
         notaFileName,
       });
+      void safeRecordActivityLog(
+        adminUser,
+        {
+          action: 'create',
+          targetType: 'kas',
+          summary: `Menggunakan uang kas ${formatRupiah(parsedNominal)} (${cleanKeterangan})`,
+          actorName: adminDisplayName,
+          actorRole: 'admin',
+        },
+        onQuotaExceeded
+      );
       setNominalInput('');
       setKeterangan('');
       setTanggal(getTodayYMD());
@@ -189,6 +201,17 @@ export const KasPanel: React.FC<KasPanelProps> = ({
       onConfirm: async () => {
         try {
           await deleteKasExpense(expense.id);
+          void safeRecordActivityLog(
+            adminUser,
+            {
+              action: 'delete',
+              targetType: 'kas',
+              summary: `Menghapus catatan pengeluaran kas ${formatRupiah(expense.nominal)} (${expense.keterangan})`,
+              actorName: adminDisplayName,
+              actorRole: 'admin',
+            },
+            onQuotaExceeded
+          );
           onToast('Catatan penggunaan uang kas berhasil dihapus.');
         } catch (err) {
           if (isQuotaExceededError(err)) {

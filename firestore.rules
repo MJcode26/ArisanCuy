@@ -302,6 +302,40 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'id',
+          'action',
+          'targetType',
+          'summary',
+          'actorUid',
+          'actorUsername',
+          'actorName',
+          'actorRole',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'action',
+          'targetType',
+          'summary',
+          'actorUid',
+          'actorUsername',
+          'actorName',
+          'actorRole',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.action in ['login', 'create', 'edit', 'delete']
+        && data.targetType is string && data.targetType.size() >= 1 && data.targetType.size() <= 40 && data.targetType.matches('^[a-z_]+$')
+        && data.summary is string && data.summary.size() >= 3 && data.summary.size() <= 300
+        && isValidId(data.actorUid)
+        && isValidUsernameFormat(data.actorUsername)
+        && data.actorName is string && data.actorName.size() <= 100
+        && data.actorRole in ['admin', 'member']
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection: system_config (First-Run Admin Bootstrap Lock) ---
     match /system_config/{docId} {
       allow get: if isValidAuthIdentity() && isValidId(docId) && docId == 'bootstrap';
@@ -493,6 +527,27 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin() && isValidId(expenseId);
+    }
+
+    // --- Collection: activity_logs (Immutable Audit Log: Admin Read, Verified Actor Append) ---
+    match /activity_logs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isApprovedUser()
+        && isValidId(logId)
+        && isValidActivityLog(incoming())
+        && incoming().id == logId
+        && incoming().actorUid == request.auth.uid
+        && request.auth.token.email.lower() == incoming().actorUsername + '@kasarisan.app'
+        && incoming().actorRole == get(/databases/$(database)/documents/allowed_users/$(request.auth.uid)).data.role
+        && incoming().createdAt == request.time
+        && (
+          incoming().action == 'login'
+          || isAdmin()
+        );
+
+      allow update, delete: if false;
     }
 
     // --- Collection: test/connection ---

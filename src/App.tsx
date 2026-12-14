@@ -27,6 +27,8 @@ import {
 } from 'lucide-react';
 import { User } from 'firebase/auth';
 import {
+  ActivityLogAction,
+  ActivityLogRecord,
   ArisanConfig,
   ArisanPeriod,
   ArisanPublicDirectoryData,
@@ -46,6 +48,7 @@ import {
   computeMulangNaroPairs,
   computePeriodRows,
   computePeriodSettlement,
+  formatDateTimeID,
   formatRupiah,
   isPeriodDeadlinePassed,
 } from './data/initialArisan';
@@ -100,6 +103,13 @@ import { MemberPortalPanel, MemberPortalTab } from './components/MemberPortalPan
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { toRomanNumeral } from './services/invitationExport';
 import { clearAllKasExpenses, subscribeKasExpenses } from './services/kasService';
+import {
+  clearSessionLoginLogged,
+  hasSessionLoginLogged,
+  markSessionLoginLogged,
+  safeRecordActivityLog,
+  subscribeActivityLogs,
+} from './services/activityLog';
 
 type ActiveTab =
   | 'ledger'
@@ -227,6 +237,7 @@ export function KasArisanApp() {
   const [publicDirectory, setPublicDirectory] = useState<ArisanPublicDirectoryData | null>(null);
   const [personalLedger, setPersonalLedger] = useState<MemberPersonalLedgerData | null>(null);
   const [kasExpenses, setKasExpenses] = useState<KasExpenseRecord[]>([]);
+  const [activityLogs, setActivityLogs] = useState<ActivityLogRecord[]>([]);
   const [adminStateReady, setAdminStateReady] = useState(false);
   const [allowedUsersReady, setAllowedUsersReady] = useState(false);
   const syncCacheRef = useRef<SyncHashCache>(createEmptySyncHashCache());
@@ -580,6 +591,72 @@ export function KasArisanApp() {
     };
   }, [authReady, user?.uid, accessState.status]);
 
+  // Record one login audit log per authenticated session once accessState is approved
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user?.uid ||
+      accessState.status !== 'approved' ||
+      !accessState.role ||
+      accessState.allowedRecord?.uid !== user.uid ||
+      syncPausedByQuotaRef.current
+    ) {
+      return;
+    }
+    if (hasSessionLoginLogged(user.uid)) {
+      return;
+    }
+    markSessionLoginLogged(user.uid);
+    const actorRole = accessState.role;
+    const actorName =
+      accessState.allowedRecord.displayName ||
+      authEmailToUsername(user.email) ||
+      'Pengguna';
+    void safeRecordActivityLog(
+      user,
+      {
+        action: 'login',
+        targetType: 'auth',
+        summary: `Login ke aplikasi sebagai ${actorRole === 'admin' ? 'Admin' : 'Anggota'}`,
+        actorName,
+        actorRole,
+      },
+      () => {
+        syncPausedByQuotaRef.current = true;
+        setQuotaExceededBanner(true);
+      }
+    );
+  }, [
+    authReady,
+    user,
+    accessState.status,
+    accessState.role,
+    accessState.allowedRecord,
+  ]);
+
+  // Subscribe to activity_logs only when Admin views the Admin Akses tab (quota-efficient)
+  useEffect(() => {
+    if (
+      !authReady ||
+      !user?.uid ||
+      accessState.status !== 'approved' ||
+      accessState.role !== 'admin' ||
+      activeTab !== 'admin'
+    ) {
+      setActivityLogs([]);
+      return;
+    }
+
+    const unsubLogs = subscribeActivityLogs(
+      (items) => setActivityLogs(items),
+      (err) => handleFirestoreException(err)
+    );
+
+    return () => {
+      unsubLogs();
+    };
+  }, [authReady, user?.uid, accessState.status, accessState.role, activeTab]);
+
   // Guard admin tab if role changes
   useEffect(() => {
     if (activeTab === 'admin' && accessState.role !== 'admin') {
@@ -661,12 +738,46 @@ export function KasArisanApp() {
   // Period KPI totals
   const paidCount = activeRows.filter((r) => r.paid).length;
 
+  const logAdminAction = (
+    action: Exclude<ActivityLogAction, 'login'>,
+    targetType: string,
+    summary: string
+  ) => {
+    if (
+      !user ||
+      accessState.status !== 'approved' ||
+      accessState.role !== 'admin' ||
+      syncPausedByQuotaRef.current
+    ) {
+      return;
+    }
+    const actorName =
+      accessState.allowedRecord?.displayName ||
+      authEmailToUsername(user.email) ||
+      'Admin';
+    void safeRecordActivityLog(
+      user,
+      {
+        action,
+        targetType,
+        summary,
+        actorName,
+        actorRole: 'admin',
+      },
+      () => {
+        syncPausedByQuotaRef.current = true;
+        setQuotaExceededBanner(true);
+      }
+    );
+  };
+
   // Auth handlers
   const handleUsernameLogin = async (username: string, password: string) => {
     setIsLoggingIn(true);
     setAuthError(null);
     try {
       const signedUser = await signInWithUsernamePassword(username, password);
+      clearSessionLoginLogged(signedUser.uid);
       setUser(signedUser);
     } catch (err) {
       setAuthError(formatFirebaseAuthError(err));
@@ -700,11 +811,13 @@ export function KasArisanApp() {
     whatsapp?: string;
   }) => {
     if (!user) return;
+    clearSessionLoginLogged(user.uid);
     await claimFirstAdminAccount(user, payload);
     showToast('Akun Anda berhasil ditetapkan sebagai Admin Utama!');
   };
 
   const handleLogout = async () => {
+    clearSessionLoginLogged(user?.uid);
     await logout();
     setUser(null);
     setAuthError(null);
@@ -714,27 +827,38 @@ export function KasArisanApp() {
 
   // Ledger mutations
   const handleTogglePaid = (memberId: string) => {
+    const currentEntry = activePeriod.entries[memberId] ?? { paid: false };
+    const nextPaid = !currentEntry.paid;
+    const memberLabel = memberMap[memberId] || 'Anggota';
+
     setPeriods((prev) =>
       prev.map((p) => {
         if (p.id !== activePeriod.id) return p;
         const current = p.entries[memberId] ?? { paid: false };
-        const nextPaid = !current.paid;
+        const toggledPaid = !current.paid;
         return {
           ...p,
           entries: {
             ...p.entries,
             [memberId]: {
               ...current,
-              paid: nextPaid,
-              paidAt: nextPaid ? new Date().toISOString() : undefined,
+              paid: toggledPaid,
+              paidAt: toggledPaid ? new Date().toISOString() : undefined,
             },
           },
         };
       })
     );
+
+    logAdminAction(
+      'edit',
+      'setoran',
+      `${nextPaid ? 'Menandai LUNAS' : 'Membatalkan status lunas'} setoran ${memberLabel} pada periode ${activePeriod.bulanLabel}`
+    );
   };
 
   const handleUpdateNaroNominal = (memberId: string, newAmount: number) => {
+    const memberLabel = memberMap[memberId] || 'Anggota';
     setPeriods((prev) =>
       prev.map((p) => {
         if (p.id !== activePeriod.id) return p;
@@ -750,6 +874,11 @@ export function KasArisanApp() {
           },
         };
       })
+    );
+    logAdminAction(
+      'edit',
+      'setoran',
+      `Mengubah nominal Naro ${memberLabel} menjadi ${formatRupiah(newAmount)} (${activePeriod.bulanLabel})`
     );
     showToast(`Nominal Naro diperbarui ke ${formatRupiah(newAmount)}`);
   };
@@ -774,11 +903,17 @@ export function KasArisanApp() {
   };
 
   const handleChangeHost = (newHostId: string) => {
+    const newHostLabel = memberMap[newHostId] || 'Anggota';
     setPeriods((prev) =>
       prev.map((p) => (p.id === activePeriod.id ? { ...p, tuanRumahId: newHostId } : p))
     );
+    logAdminAction(
+      'edit',
+      'periode',
+      `Mengubah Tuan Rumah periode ${activePeriod.bulanLabel} menjadi ${newHostLabel}`
+    );
     showToast(
-      `Tuan Rumah diubah ke ${memberMap[newHostId] || 'Anggota'}. Namanya otomatis dikeluarkan dari daftar setoran.`
+      `Tuan Rumah diubah ke ${newHostLabel}. Namanya otomatis dikeluarkan dari daftar setoran.`
     );
   };
 
@@ -792,6 +927,11 @@ export function KasArisanApp() {
             }
           : p
       )
+    );
+    logAdminAction(
+      'edit',
+      'periode',
+      `Mengubah batas jatuh tempo periode ${activePeriod.bulanLabel} ke ${formatDateTimeID(newDue)}`
     );
   };
 
@@ -811,6 +951,11 @@ export function KasArisanApp() {
       aktif: payload.aktif,
     };
     setMembers((prev) => [...prev, newMember].sort((a, b) => a.urutan - b.urutan));
+    logAdminAction(
+      'create',
+      'anggota',
+      `Menambah anggota baru "${payload.nama}" (+${payload.whatsapp})`
+    );
     showToast(`Anggota "${payload.nama}" berhasil ditambahkan.`);
   };
 
@@ -838,6 +983,11 @@ export function KasArisanApp() {
         )
         .sort((a, b) => a.urutan - b.urutan)
     );
+    logAdminAction(
+      'edit',
+      'anggota',
+      `Mengedit data anggota "${payload.nama}" (+${payload.whatsapp})`
+    );
     showToast(`Data anggota "${payload.nama}" berhasil diperbarui.`);
   };
 
@@ -847,6 +997,11 @@ export function KasArisanApp() {
     const nextAktif = !target.aktif;
     setMembers((prev) =>
       prev.map((m) => (m.id === memberId ? { ...m, aktif: nextAktif } : m))
+    );
+    logAdminAction(
+      'edit',
+      'anggota',
+      `Mengubah status anggota "${target.nama}" menjadi ${nextAktif ? 'Aktif' : 'Nonaktif'}`
     );
     showToast(
       `${target.nama} sekarang berstatus ${nextAktif ? 'Aktif' : 'Nonaktif'}.`
@@ -871,6 +1026,11 @@ export function KasArisanApp() {
       onConfirm: () => {
         setMembers((prev) => prev.filter((m) => m.id !== memberId));
         setConfirmDialog(null);
+        logAdminAction(
+          'delete',
+          'anggota',
+          `Menghapus permanen anggota "${target.nama}" (+${target.whatsapp})`
+        );
         showToast(`${target.nama} telah dihapus dari daftar anggota.`);
       },
     });
@@ -902,6 +1062,11 @@ export function KasArisanApp() {
       acara: `Tarikan ke-${nextKe} (${shortHost || hostLabel})`,
     }));
     setShowNewPeriodModal(false);
+    logAdminAction(
+      'create',
+      'periode',
+      `Membuat periode baru Bulan ke-${nextKe} (${created.bulanLabel}) · Tuan Rumah: ${hostLabel}`
+    );
     showToast(`Periode ${created.bulanLabel} berhasil dibuat & nomor surat otomatis diperbarui.`);
   };
 
@@ -928,6 +1093,11 @@ export function KasArisanApp() {
             : p
         )
         .sort((a, b) => a.periodeKe - b.periodeKe)
+    );
+    logAdminAction(
+      'edit',
+      'periode',
+      `Mengedit periode Bulan ke-${payload.periodeKe} (${payload.bulanLabel})`
     );
     showToast(`Periode "${payload.bulanLabel}" berhasil diperbarui.`);
   };
@@ -959,6 +1129,11 @@ export function KasArisanApp() {
           setActivePeriodId(remaining[remaining.length - 1].id);
         }
         setConfirmDialog(null);
+        logAdminAction(
+          'delete',
+          'periode',
+          `Menghapus periode Bulan ke-${target.periodeKe} (${target.bulanLabel})`
+        );
         showToast(`Periode "${target.bulanLabel}" telah dihapus.`);
       },
     });
@@ -982,6 +1157,11 @@ export function KasArisanApp() {
         setActivePeriodId(INITIAL_PERIODS[INITIAL_PERIODS.length - 1].id);
         setConfirmDialog(null);
         setShowConfigModal(false);
+        logAdminAction(
+          'edit',
+          'pengaturan',
+          'Mengembalikan data ke pengaturan contoh awal'
+        );
         showToast('Data dikembalikan ke pengaturan contoh awal.');
       },
     });
@@ -1054,6 +1234,11 @@ export function KasArisanApp() {
         setConfirmDialog(null);
         setShowConfigModal(false);
         setActiveTab('ledger');
+        logAdminAction(
+          'delete',
+          'periode',
+          `Mereset putaran arisan & menghapus ${kasExpenses.length} catatan kas (mulai ulang dari Bulan ke-1 ${bulanLabel})`
+        );
         showToast(`Arisan berhasil direset dan dimulai ulang dari Bulan ke-1 (${bulanLabel}).`);
       },
     });
@@ -1077,6 +1262,11 @@ export function KasArisanApp() {
       }));
     }
     setShowGroupNameModal(false);
+    logAdminAction(
+      'edit',
+      'pengaturan',
+      `Mengubah nama grup arisan menjadi "${trimmed}"`
+    );
     showToast(`Nama grup arisan diperbarui menjadi "${trimmed}".`);
   };
 
@@ -1123,6 +1313,11 @@ export function KasArisanApp() {
         setInvitationData({ ...INITIAL_INVITATION, ...parsed.invitation });
       }
       setShowConfigModal(false);
+      logAdminAction(
+        'edit',
+        'pengaturan',
+        `Memulihkan cadangan JSON (${parsed.members.length} anggota, ${parsed.periods.length} periode)`
+      );
       showToast('Data arisan offline berhasil dipulihkan.');
     } catch {
       showToast('Gagal membaca file cadangan JSON.');
@@ -1912,6 +2107,7 @@ export function KasArisanApp() {
                   primaryAdminUid={accessState.primaryAdminUid}
                   allowedUsers={allowedUsers}
                   accessRequests={accessRequests}
+                  activityLogs={activityLogs}
                   onApproveAndRegisterMember={handleApproveAccessRequest}
                   onRejectAccessRequest={handleRejectAccessRequest}
                   onCreateUserAccountAsAdmin={handleCreateUserAccountAsAdmin}
@@ -2081,7 +2277,14 @@ export function KasArisanApp() {
               )}
               <button
                 type="button"
-                onClick={() => setShowConfigModal(false)}
+                onClick={() => {
+                  setShowConfigModal(false);
+                  logAdminAction(
+                    'edit',
+                    'pengaturan',
+                    `Menyimpan pengaturan tarif arisan (${config.namaGrup}: Kas Anggota ${formatRupiah(config.kasAnggota)}, Kas Host ${formatRupiah(config.kasTuanRumah)}, Naro Default ${formatRupiah(config.setoranDasarNaro)})`
+                  );
+                }}
                 className="h-10 rounded-lg bg-emerald-700 px-4 text-sm font-semibold text-white hover:bg-emerald-800"
               >
                 Simpan Pengaturan

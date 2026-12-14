@@ -5,8 +5,11 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Edit3,
   Eye,
   EyeOff,
+  History,
+  LogIn,
   Phone,
   Plus,
   RotateCcw,
@@ -18,7 +21,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { ConfirmDialogState } from '../types/arisan';
+import {
+  ActivityLogAction,
+  ActivityLogRecord,
+  ConfirmDialogState,
+} from '../types/arisan';
 import {
   AccessRequestRecord,
   AccessRole,
@@ -38,12 +45,18 @@ import {
   patchAllowedUser,
   removeAllowedUser,
 } from '../services/accessControl';
+import {
+  formatLogTimestampID,
+  safeRecordActivityLog,
+} from '../services/activityLog';
+import { authEmailToUsername } from '../services/googleAuth';
 
 interface AdminAccessPanelProps {
   adminUser: User;
   primaryAdminUid: string | null;
   allowedUsers: AllowedUserRecord[];
   accessRequests: AccessRequestRecord[];
+  activityLogs?: ActivityLogRecord[];
   onApproveAndRegisterMember: (
     req: AccessRequestRecord,
     role: AccessRole
@@ -64,6 +77,17 @@ interface AdminAccessPanelProps {
   onQuotaExceeded?: () => void;
 }
 
+const LOG_TARGET_LABELS: Record<string, string> = {
+  login: 'Login Sistem',
+  setoran: 'Setoran Bulanan',
+  anggota: 'Anggota',
+  periode: 'Periode',
+  kas: 'Uang Kas',
+  akses: 'Admin Akses',
+  pengaturan: 'Pengaturan',
+  sistem: 'Sistem',
+};
+
 interface AdminActionFeedback {
   variant: 'approved' | 'deleted' | 'rejected' | 'error';
   title: string;
@@ -76,6 +100,7 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
   primaryAdminUid,
   allowedUsers,
   accessRequests,
+  activityLogs = [],
   onApproveAndRegisterMember,
   onRejectAccessRequest,
   onCreateUserAccountAsAdmin,
@@ -93,6 +118,8 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
   const [newRole, setNewRole] = useState<AccessRole>('member');
   const [newNote, setNewNote] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [logActionFilter, setLogActionFilter] = useState<'all' | ActivityLogAction>('all');
+  const [logSearchQuery, setLogSearchQuery] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -147,6 +174,51 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
     );
   }, [allowedUsers, searchQuery]);
 
+  const currentAdminName = useMemo(() => {
+    const record = allowedUsers.find((u) => u.uid === adminUser.uid);
+    return record?.displayName || authEmailToUsername(adminUser.email) || 'Admin';
+  }, [allowedUsers, adminUser.email, adminUser.uid]);
+
+  const logAccessAction = (action: ActivityLogAction, summary: string) => {
+    void safeRecordActivityLog(
+      adminUser,
+      {
+        action,
+        targetType: 'akses',
+        summary,
+        actorName: currentAdminName,
+        actorRole: 'admin',
+      },
+      onQuotaExceeded
+    );
+  };
+
+  const lastLoginByUid = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const log of activityLogs) {
+      if (log.action === 'login' && log.createdAt && !map.has(log.actorUid)) {
+        map.set(log.actorUid, log.createdAt);
+      }
+    }
+    return map;
+  }, [activityLogs]);
+
+  const filteredLogs = useMemo(() => {
+    const q = logSearchQuery.trim().toLowerCase();
+    return activityLogs.filter((log) => {
+      if (logActionFilter !== 'all' && log.action !== logActionFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        log.actorUsername.toLowerCase().includes(q) ||
+        log.actorName.toLowerCase().includes(q) ||
+        log.summary.toLowerCase().includes(q) ||
+        log.targetType.toLowerCase().includes(q)
+      );
+    });
+  }, [activityLogs, logActionFilter, logSearchQuery]);
+
   const handleAddAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -194,6 +266,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
         note: newNote,
       });
       const roleLabel = newRole === 'admin' ? 'Admin' : 'Anggota';
+      logAccessAction(
+        'create',
+        `Membuat akun @${normUsername} (${cleanName}) sebagai ${roleLabel}`
+      );
       const feedback: AdminActionFeedback = {
         variant: 'approved',
         title: 'Akun Berhasil Dibuat & Disetujui',
@@ -229,6 +305,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
     try {
       await onApproveAndRegisterMember(req, role);
       const roleLabel = role === 'admin' ? 'Admin' : 'Anggota';
+      logAccessAction(
+        'edit',
+        `Menyetujui pendaftaran @${req.username} (${req.memberName || '-'}) sebagai ${roleLabel}`
+      );
       const feedback: AdminActionFeedback = {
         variant: 'approved',
         title: 'Pendaftaran Berhasil Disetujui',
@@ -260,6 +340,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
     setBusyId(req.uid);
     try {
       await onRejectAccessRequest(req);
+      logAccessAction(
+        'edit',
+        `Menolak pendaftaran @${req.username} (${req.memberName || '-'})`
+      );
       setInlineNotice({
         variant: 'rejected',
         title: 'Pendaftaran Ditolak',
@@ -289,6 +373,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
         { aktif: !item.aktif },
         primaryAdminUid
       );
+      logAccessAction(
+        'edit',
+        `${!item.aktif ? 'Mengaktifkan' : 'Menonaktifkan'} akses @${item.username} (${item.displayName || '-'})`
+      );
       onToast(
         `@${item.username} sekarang ${!item.aktif ? 'Aktif' : 'Dinonaktifkan'}.`
       );
@@ -310,6 +398,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
         item.uid,
         { role: nextRole },
         primaryAdminUid
+      );
+      logAccessAction(
+        'edit',
+        `Mengubah peran @${item.username} menjadi ${nextRole === 'admin' ? 'Admin' : 'Anggota'}`
       );
       onToast(
         `Peran @${item.username} diubah menjadi ${nextRole === 'admin' ? 'Admin' : 'Anggota'}.`
@@ -340,6 +432,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
       onConfirm: async () => {
         try {
           await removeAllowedUser(item.uid, primaryAdminUid);
+          logAccessAction(
+            'delete',
+            `Menghapus akses akun @${item.username} (${item.displayName || '-'})`
+          );
           const successMsg = `Akses untuk @${item.username} berhasil dihapus.`;
           onToast(successMsg);
           const feedback: AdminActionFeedback = {
@@ -382,6 +478,10 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
       onConfirm: async () => {
         try {
           await deleteAccessRequest(req.uid);
+          logAccessAction(
+            'delete',
+            `Menghapus riwayat pendaftaran @${req.username} (${req.memberName || '-'})`
+          );
           const successMsg = `Riwayat pendaftaran @${req.username} berhasil dihapus.`;
           onToast(successMsg);
           const feedback: AdminActionFeedback = {
@@ -780,19 +880,21 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
                 <th className="px-4 py-3">Nama &amp; WhatsApp</th>
                 <th className="px-4 py-3">Peran</th>
                 <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Login Terakhir</th>
                 <th className="px-6 py-3 text-right">Aksi Admin</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {filteredAllowed.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-6 py-8 text-center text-sm text-slate-500">
+                  <td colSpan={6} className="px-6 py-8 text-center text-sm text-slate-500">
                     Tidak ada akun yang cocok dengan pencarian.
                   </td>
                 </tr>
               ) : (
                 filteredAllowed.map((item) => {
                   const isPrimary = Boolean(primaryAdminUid && item.uid === primaryAdminUid);
+                  const lastLoginAt = lastLoginByUid.get(item.uid);
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/70">
                       <td className="px-6 py-3.5 font-mono text-xs font-semibold text-slate-900">
@@ -832,6 +934,15 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
                         >
                           {item.aktif ? 'Aktif' : 'Nonaktif'}
                         </span>
+                      </td>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        {lastLoginAt ? (
+                          <span className="font-mono text-xs text-slate-700 tabular-nums">
+                            {formatLogTimestampID(lastLoginAt)}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">Belum tercatat</span>
+                        )}
                       </td>
                       <td className="px-6 py-3.5 text-right">
                         {isPrimary ? (
@@ -886,6 +997,148 @@ export const AdminAccessPanel: React.FC<AdminAccessPanelProps> = ({
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Activity & Login Log Table */}
+      <div className="rounded-xl border border-slate-200 bg-white">
+        <div className="flex flex-col gap-4 border-b border-slate-200 px-6 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-emerald-700" />
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Log Login &amp; Aktivitas ({filteredLogs.length})
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-500">
+              Memantau siapa dan kapan seseorang login, serta catatan tambah, ubah/edit, dan hapus data beserta pelakunya.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: 'Semua' },
+                  { id: 'login', label: 'Login' },
+                  { id: 'edit', label: 'Ubah / Edit' },
+                  { id: 'create', label: 'Tambah' },
+                  { id: 'delete', label: 'Hapus' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setLogActionFilter(tab.id)}
+                  className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-semibold transition-colors ${
+                    logActionFilter === tab.id
+                      ? 'border-emerald-700 bg-emerald-700 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="relative w-full sm:w-60">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={logSearchQuery}
+                onChange={(e) => setLogSearchQuery(e.target.value)}
+                placeholder="Cari pelaku atau aktivitas..."
+                className="h-8 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-900 focus:border-emerald-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="max-h-[440px] overflow-auto">
+          <table className="w-full border-collapse text-left text-sm">
+            <thead className="sticky top-0 z-10 bg-slate-50">
+              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600">
+                <th className="px-6 py-3">Waktu</th>
+                <th className="px-4 py-3">Oleh (Pengguna)</th>
+                <th className="px-4 py-3">Jenis Log</th>
+                <th className="px-4 py-3">Menu / Objek</th>
+                <th className="px-6 py-3">Keterangan Aktivitas</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {filteredLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-6 py-8 text-center text-sm text-slate-500">
+                    {activityLogs.length === 0
+                      ? 'Belum ada catatan login atau aktivitas perubahan data.'
+                      : 'Tidak ada catatan log yang cocok dengan filter atau pencarian.'}
+                  </td>
+                </tr>
+              ) : (
+                filteredLogs.map((log) => (
+                  <tr key={log.id} className="hover:bg-slate-50/70">
+                    <td className="px-6 py-3 whitespace-nowrap font-mono text-xs text-slate-700 tabular-nums">
+                      {formatLogTimestampID(log.createdAt)}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-900">
+                          {log.actorName || `@${log.actorUsername}`}
+                        </span>
+                        <span
+                          className={`inline-flex rounded border px-1.5 py-0.5 text-[10px] font-semibold ${
+                            log.actorRole === 'admin'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : 'border-slate-200 bg-slate-100 text-slate-700'
+                          }`}
+                        >
+                          {log.actorRole === 'admin' ? 'Admin' : 'Anggota'}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[11px] text-slate-500">
+                        @{log.actorUsername}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {log.action === 'login' ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-semibold text-sky-800">
+                          <LogIn className="h-3 w-3" />
+                          <span>Login</span>
+                        </span>
+                      ) : log.action === 'create' ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                          <Plus className="h-3 w-3" />
+                          <span>Tambah</span>
+                        </span>
+                      ) : log.action === 'delete' ? (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700">
+                          <Trash2 className="h-3 w-3" />
+                          <span>Hapus</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                          <Edit3 className="h-3 w-3" />
+                          <span>Ubah / Edit</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-slate-700">
+                      {LOG_TARGET_LABELS[log.targetType] || log.targetType}
+                    </td>
+                    <td className="px-6 py-3 text-xs leading-relaxed text-slate-700">
+                      {log.summary}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {activityLogs.length >= 150 && (
+          <div className="border-t border-slate-100 bg-slate-50/70 px-6 py-2.5 text-[11px] text-slate-500">
+            Menampilkan hingga 150 catatan log terbaru secara real-time.
+          </div>
+        )}
       </div>
 
       {onRequestResetArisan && (
