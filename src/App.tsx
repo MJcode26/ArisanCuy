@@ -883,6 +883,41 @@ export function KasArisanApp() {
     showToast(`Nominal Naro diperbarui ke ${formatRupiah(newAmount)}`);
   };
 
+  const handleToggleKasEnabled = (memberId: string) => {
+    const currentEntry = activePeriod.entries[memberId] ?? { paid: false };
+    const nextEnabled = currentEntry.kasEnabled === false;
+    const memberLabel = memberMap[memberId] || 'Anggota';
+
+    setPeriods((prev) =>
+      prev.map((p) => {
+        if (p.id !== activePeriod.id) return p;
+        const current = p.entries[memberId] ?? { paid: false };
+        const toggledEnabled = current.kasEnabled === false;
+        return {
+          ...p,
+          entries: {
+            ...p.entries,
+            [memberId]: {
+              ...current,
+              kasEnabled: toggledEnabled,
+            },
+          },
+        };
+      })
+    );
+
+    logAdminAction(
+      'edit',
+      'setoran',
+      `${nextEnabled ? 'Mengaktifkan' : 'Menonaktifkan'} nominal kas ${memberLabel} (${activePeriod.bulanLabel})`
+    );
+    showToast(
+      nextEnabled
+        ? `Kas ${memberLabel} diaktifkan (${formatRupiah(config.kasAnggota)}).`
+        : `Kas ${memberLabel} dinonaktifkan (tidak masuk ke jumlah uang kas).`
+    );
+  };
+
   const handleMarkWaSent = (memberId: string) => {
     setPeriods((prev) =>
       prev.map((p) => {
@@ -2014,6 +2049,7 @@ export function KasArisanApp() {
                 config={config}
                 onTogglePaid={handleTogglePaid}
                 onUpdateNaroNominal={handleUpdateNaroNominal}
+                onToggleKasEnabled={handleToggleKasEnabled}
                 onMarkWaSent={handleMarkWaSent}
               />
             </div>

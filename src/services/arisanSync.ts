@@ -97,6 +97,7 @@ function sanitizePeriodsForFirestore(periods: ArisanPeriod[]): ArisanPeriod[] {
       cleanEntries[memberId] = {
         paid: Boolean(entry.paid),
         ...(entry.naroNominal !== undefined ? { naroNominal: Number(entry.naroNominal) } : {}),
+        ...(entry.kasEnabled !== undefined ? { kasEnabled: Boolean(entry.kasEnabled) } : {}),
         ...(entry.paidAt ? { paidAt: String(entry.paidAt) } : {}),
         ...(entry.waLastSentAt ? { waLastSentAt: String(entry.waLastSentAt) } : {}),
         ...(entry.catatan ? { catatan: String(entry.catatan) } : {}),

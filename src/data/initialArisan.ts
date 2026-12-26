@@ -230,7 +230,8 @@ export function computePeriodRows(
       let mode: ComputedLedgerRow['mode'] = 'NARO';
       let modeLabel = 'Naro (Setoran Baru)';
       let nominalSetoran = entry.naroNominal ?? config.setoranDasarNaro;
-      const nominalKas = config.kasAnggota;
+      const kasEnabled = entry.kasEnabled !== false;
+      const nominalKas = kasEnabled ? config.kasAnggota : 0;
       let originPeriodLabel: string | undefined;
 
       if (debtToHost && debtToHost.amount > 0) {
@@ -258,6 +259,7 @@ export function computePeriodRows(
         originPeriodLabel,
         nominalSetoran,
         nominalKas,
+        kasEnabled,
         totalTagihan,
         paid: entry.paid,
         paidAt: entry.paidAt,

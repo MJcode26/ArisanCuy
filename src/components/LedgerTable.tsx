@@ -25,6 +25,7 @@ interface LedgerTableProps {
   config: ArisanConfig;
   onTogglePaid: (memberId: string) => void;
   onUpdateNaroNominal: (memberId: string, newAmount: number) => void;
+  onToggleKasEnabled: (memberId: string) => void;
   onMarkWaSent: (memberId: string) => void;
 }
 
@@ -35,6 +36,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
   config,
   onTogglePaid,
   onUpdateNaroNominal,
+  onToggleKasEnabled,
   onMarkWaSent,
 }) => {
   const [search, setSearch] = useState('');
@@ -76,6 +78,7 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
 
   const totalSetoran = filteredRows.reduce((sum, r) => sum + r.nominalSetoran, 0);
   const totalKasAnggota = filteredRows.reduce((sum, r) => sum + r.nominalKas, 0);
+  const disabledKasCount = filteredRows.filter((r) => !r.kasEnabled).length;
   const totalTagihan = filteredRows.reduce((sum, r) => sum + r.totalTagihan, 0);
 
   return (
@@ -277,8 +280,54 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                         </div>
                       )}
                     </td>
-                    <td className="px-3 py-3 text-right font-mono text-slate-700 tabular-nums">
-                      {formatRupiah(row.nominalKas)}
+                    <td className="px-3 py-3 text-right font-mono tabular-nums">
+                      <div className="inline-flex items-center justify-end gap-2">
+                        <div className="flex flex-col items-end">
+                          <span
+                            className={
+                              row.kasEnabled
+                                ? 'text-slate-700'
+                                : 'text-slate-400 line-through decoration-slate-300'
+                            }
+                          >
+                            {row.kasEnabled
+                              ? formatRupiah(row.nominalKas)
+                              : formatRupiah(config.kasAnggota)}
+                          </span>
+                          {!row.kasEnabled && (
+                            <span className="font-sans text-[10px] font-medium text-amber-700">
+                              Rp 0 · Nonaktif
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={row.kasEnabled}
+                          aria-label={
+                            row.kasEnabled
+                              ? `Nonaktifkan kas ${row.member.nama}`
+                              : `Aktifkan kas ${row.member.nama}`
+                          }
+                          title={
+                            row.kasEnabled
+                              ? 'Kas aktif (klik untuk menonaktifkan jika belum bayar kas)'
+                              : 'Kas nonaktif (klik untuk mengaktifkan kembali)'
+                          }
+                          onClick={() => onToggleKasEnabled(row.member.id)}
+                          className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full border transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-600/30 ${
+                            row.kasEnabled
+                              ? 'border-emerald-600 bg-emerald-600'
+                              : 'border-slate-300 bg-slate-200'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-xs transition-transform ${
+                              row.kasEnabled ? 'translate-x-4' : 'translate-x-0.5'
+                            }`}
+                          />
+                        </button>
+                      </div>
                     </td>
                     <td className="px-3 py-3 text-right font-mono font-bold text-slate-900 tabular-nums">
                       {formatRupiah(row.totalTagihan)}
@@ -351,7 +400,12 @@ export const LedgerTable: React.FC<LedgerTableProps> = ({
                 {formatRupiah(totalSetoran)}
               </td>
               <td className="px-3 py-3.5 text-right font-mono tabular-nums">
-                {formatRupiah(totalKasAnggota)}
+                <div>{formatRupiah(totalKasAnggota)}</div>
+                {disabledKasCount > 0 && (
+                  <div className="font-sans text-[11px] font-medium text-amber-700">
+                    {disabledKasCount} nonaktif
+                  </div>
+                )}
               </td>
               <td className="px-3 py-3.5 text-right font-mono text-emerald-800 tabular-nums">
                 {formatRupiah(totalTagihan)}

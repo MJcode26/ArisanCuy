@@ -17,6 +17,7 @@ export interface Member {
 
 export interface PeriodMemberEntry {
   naroNominal?: number;
+  kasEnabled?: boolean;
   paid: boolean;
   paidAt?: string;
   waLastSentAt?: string;
@@ -62,6 +63,7 @@ export interface ComputedLedgerRow {
   originPeriodLabel?: string;
   nominalSetoran: number;
   nominalKas: number;
+  kasEnabled: boolean;
   totalTagihan: number;
   paid: boolean;
   paidAt?: string;
